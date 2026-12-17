@@ -1,0 +1,107 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "HomeChronicle Mode and AI Engine",
+        "description": "Set up HomeChronicle as a passive household RPG observer. Choose Lite Mode for 100 percent local zero-API chronicles, or Full Mode to connect a Home Assistant Assist conversation agent.",
+        "data": {
+          "house_name": "Household Name",
+          "operating_mode": "Operating Mode",
+          "conversation_agent_id": "Conversation Agent ID (Full Mode)"
+        }
+      },
+      "persona": {
+        "title": "Narrator Voice and Quiet Hours",
+        "description": "Choose the narrator personality, quiet hours window that mutes push notifications, and an optional notify service.",
+        "data": {
+          "narrator_persona": "Narrator Persona",
+          "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
+          "quiet_hours_start": "Quiet Hours Start (HH:MM)",
+          "quiet_hours_end": "Quiet Hours End (HH:MM)",
+          "notify_target": "Optional Notify Service (leave blank for Dashboard Only)"
+        }
+      },
+      "entities": {
+        "title": "Smart Entity Review",
+        "description": "Review the pre-selected priority household entities. HomeChronicle listens strictly to your approved list.",
+        "data": {
+          "tracked_entities": "Tracked Household Entities"
+        }
+      },
+      "roster": {
+        "title": "Household Roster and Privacy",
+        "description": "Assign a 3-tier privacy guardrail for each discovered person entity (roast_me, dashboard_only, or ghost)."
+      }
+    },
+    "error": {
+      "agent_required": "A Conversation Agent ID is required in Full Mode.",
+      "cannot_connect_agent": "Could not reach the specified conversation agent within the timeout.",
+      "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
+      "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00)."
+    },
+    "abort": {
+      "already_configured": "HomeChronicle is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "HomeChronicle Settings",
+        "description": "Select a configuration section to manage.",
+        "menu_options": {
+          "entities_aliases": "Manage Tracked Entities and Lore Aliases",
+          "cast_personas": "Cast and Appliance Group Chat Personas",
+          "narrator_privacy": "Narrator Voice, Quiet Hours and Privacy",
+          "rate_limits": "LLM Rate Limits and Quotas"
+        }
+      },
+      "entities_aliases": {
+        "title": "Tracked Entities and Lore Aliases",
+        "description": "Select tracked entities and optionally assign friendly lore aliases (one entity_id: Friendly Name per line).",
+        "data": {
+          "tracked_entities": "Tracked Entities",
+          "aliases_text": "Lore Aliases (entity_id: Friendly Name)"
+        }
+      },
+      "cast_personas": {
+        "title": "Cast and Group Chat Personas",
+        "description": "Configure up to 10 appliance Cast Members as a JSON list of objects with entity_id, name, persona, avatar, and accent_color.",
+        "data": {
+          "chronicle_chime_in": "Allow HomeChronicle to Chime In on Group Chat Threads",
+          "cast_members_json": "Cast Members JSON"
+        }
+      },
+      "narrator_privacy": {
+        "title": "Narrator Voice and Household Privacy",
+        "description": "Adjust operating mode, narrator voice, quiet hours, optional notify target, and person privacy tiers.",
+        "data": {
+          "operating_mode": "Operating Mode",
+          "conversation_agent_id": "Conversation Agent ID",
+          "narrator_persona": "Narrator Persona",
+          "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
+          "quiet_hours_start": "Quiet Hours Start (HH:MM)",
+          "quiet_hours_end": "Quiet Hours End (HH:MM)",
+          "notify_target": "Optional Notify Service"
+        }
+      },
+      "rate_limits": {
+        "title": "LLM Rate Limits and Quotas",
+        "description": "Tune the 4-layer LLM governor, 80/20 priority reserve budget, event batching window, and timeout fallback.",
+        "data": {
+          "daily_llm_cap": "Daily LLM Call Cap (5-100)",
+          "global_banter_cooldown_min": "Global Banter Cooldown (minutes)",
+          "per_entity_cooldown_min": "Per-Entity Banter Cooldown (minutes)",
+          "batch_window_sec": "Event Batching Window (seconds)",
+          "llm_timeout_sec": "LLM Request Timeout (seconds)"
+        }
+      }
+    },
+    "error": {
+      "agent_required": "A Conversation Agent ID is required in Full Mode.",
+      "cannot_connect_agent": "Could not reach the specified conversation agent within the timeout.",
+      "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
+      "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00).",
+      "invalid_cast_json": "Enter a valid JSON array of cast member objects."
+    }
+  }
+}

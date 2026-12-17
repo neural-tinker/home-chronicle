@@ -1,0 +1,279 @@
+{
+  "slug": "home-chronicle",
+  "domain": "home_chronicle",
+  "target_type": "integration",
+  "card_title": "HomeChronicle",
+  "card_description": "Household RPG streaks, achievements, On This Day almanac, and Appliance Group Chat.",
+  "version": "1.0.0",
+  "github_owner": "neural-tinker",
+  "repo_name": "home-chronicle",
+  "repo_url": "https://github.com/neural-tinker/home-chronicle",
+  "pages_url": "https://neural-tinker.github.io/home-chronicle/",
+  "custom_sandbox": true,
+  "use_generic_entities": false,
+  "bundles": [
+    {
+      "tag": "home-chronicle",
+      "title": "HomeChronicle",
+      "candidates": [
+        "./frontend/home-chronicle.js",
+        "./home_chronicle_static/home-chronicle.js",
+        "../custom_components/home_chronicle/frontend/home-chronicle.js"
+      ]
+    }
+  ],
+  "extra_entities": {},
+  "services": {
+    "dismiss_quest": {
+      "name": "Dismiss Quest",
+      "description": "Remove an active LLM-generated quest from HomeChronicle.",
+      "fields": {
+        "quest_id": {
+          "name": "Quest ID",
+          "description": "Identifier of the active LLM quest to dismiss.",
+          "required": true,
+          "example": "llm_a1b2c3d4",
+          "selector": {
+            "text": {}
+          }
+        }
+      }
+    },
+    "reroll_quests": {
+      "name": "Reroll Quests",
+      "description": "Trigger a guarded Assist / LLM quest refresh consuming 1 priority budget credit.",
+      "fields": {}
+    },
+    "dismiss_chat_message": {
+      "name": "Dismiss Chat Message",
+      "description": "Mark an Appliance Group Chat message as dismissed.",
+      "fields": {
+        "message_id": {
+          "name": "Message ID",
+          "description": "Identifier of the Group Chat message to dismiss.",
+          "required": true,
+          "example": "msg_9f8e7d6c5b",
+          "selector": {
+            "text": {}
+          }
+        }
+      }
+    },
+    "trigger_weekly_recap": {
+      "name": "Trigger Weekly Recap",
+      "description": "Generate a structured Household RPG Recap summary.",
+      "fields": {}
+    }
+  },
+  "ws_commands": [
+    "home_chronicle/get_state",
+    "home_chronicle/subscribe",
+    "home_chronicle/mutate",
+    "home_chronicle/chat/subscribe",
+    "home_chronicle/chat/dismiss",
+    "home_chronicle/household_users"
+  ],
+  "initial_integration_state": {
+    "revision": 1,
+    "global_settings": {
+      "admin_lock": true,
+      "admin_control_only": false,
+      "notifications_enabled": true
+    },
+    "card_settings": {},
+    "house": {
+      "name": "Forge HACS Showcase",
+      "operating_mode": "lite",
+      "narrator_persona": "home_narrator",
+      "xp": 0,
+      "level": 1,
+      "xp_to_next_level": 250,
+      "title": "Humble Hearth",
+      "last_midnight_rollover": "2026-12-16"
+    },
+    "budget": {
+      "date": "2026-12-16",
+      "daily_cap": 20,
+      "llm_calls_used": 0,
+      "remaining": 20,
+      "in_priority_reserve": false,
+      "quiet_hours_active": false,
+      "last_banter_ts": null
+    },
+    "streaks": {
+      "secure_threshold": {
+        "id": "secure_threshold",
+        "title": "Sealed Thresholds",
+        "description": "No exterior door or garage left open longer than 15 minutes.",
+        "type": "avoidance",
+        "current": 0,
+        "best": 0,
+        "violated_today": false,
+        "completed_today": false,
+        "last_updated": "2026-12-16T19:27:34.188868+00:00",
+        "last_broken_reason": ""
+      },
+      "steady_hearth": {
+        "id": "steady_hearth",
+        "title": "Steady Hearth",
+        "description": "Avoid more than 6 manual thermostat mode/setpoint flips in one day.",
+        "type": "avoidance",
+        "current": 0,
+        "best": 0,
+        "violated_today": false,
+        "completed_today": false,
+        "last_updated": "2026-12-16T19:27:34.188868+00:00",
+        "last_broken_reason": ""
+      },
+      "night_watch_lockup": {
+        "id": "night_watch_lockup",
+        "title": "Night Watch Lockup",
+        "description": "Lock up or close an exterior portal during evening watch (19:00-23:59).",
+        "type": "habit",
+        "current": 0,
+        "best": 0,
+        "violated_today": false,
+        "completed_today": false,
+        "last_updated": "2026-12-16T19:27:34.188868+00:00",
+        "last_broken_reason": ""
+      },
+      "morning_ritual": {
+        "id": "morning_ritual",
+        "title": "Morning Spark",
+        "description": "Trigger morning household activity or appliance power between 05:30 and 10:30.",
+        "type": "habit",
+        "current": 0,
+        "best": 0,
+        "violated_today": false,
+        "completed_today": false,
+        "last_updated": "2026-12-16T19:27:34.188868+00:00",
+        "last_broken_reason": ""
+      }
+    },
+    "quests": {
+      "active": [
+        {
+          "id": "core_portal_patrol",
+          "source": "core",
+          "title": "Portal Patrol",
+          "flavor": "Open or close household doors, windows, or gates 3 times within an hour.",
+          "xp": 100,
+          "rarity": "common",
+          "rule": {
+            "primitive": "count_in_window",
+            "domain": "binary_sensor",
+            "device_classes": [
+              "door",
+              "window",
+              "occupancy"
+            ],
+            "to_states": [
+              "on",
+              "off"
+            ],
+            "count": 3,
+            "window_sec": 3600
+          },
+          "progress": {
+            "current": 0,
+            "target": 3
+          },
+          "expires_at": null
+        },
+        {
+          "id": "core_fortress_sealed",
+          "source": "core",
+          "title": "Bastion Under Lock",
+          "flavor": "Keep a smart lock secured continuously for 60 minutes.",
+          "xp": 150,
+          "rarity": "uncommon",
+          "rule": {
+            "primitive": "duration_exceeded",
+            "domain": "lock",
+            "target_state": "locked",
+            "duration_sec": 3600
+          },
+          "progress": {
+            "current": 0,
+            "target": 1
+          },
+          "expires_at": null
+        },
+        {
+          "id": "core_dawn_chronicle",
+          "source": "core",
+          "title": "Dawn Awakens",
+          "flavor": "Record a household doorway, climate, or power change during early morning hours.",
+          "xp": 120,
+          "rarity": "common",
+          "rule": {
+            "primitive": "time_window_event",
+            "domains": [
+              "binary_sensor",
+              "cover",
+              "climate",
+              "lock",
+              "sensor"
+            ],
+            "start_time": "05:30",
+            "end_time": "10:30"
+          },
+          "progress": {
+            "current": 0,
+            "target": 1
+          },
+          "expires_at": null
+        },
+        {
+          "id": "core_climate_harmony",
+          "source": "core",
+          "title": "Draft Discipline",
+          "flavor": "Adjust or run climate comfort while exterior doors or windows stand closed.",
+          "xp": 175,
+          "rarity": "rare",
+          "rule": {
+            "primitive": "state_correlation",
+            "primary_domain": "climate",
+            "primary_not_states": [
+              "unavailable",
+              "unknown"
+            ],
+            "secondary_domain": "binary_sensor",
+            "secondary_device_classes": [
+              "door",
+              "window"
+            ],
+            "secondary_state": "off"
+          },
+          "progress": {
+            "current": 0,
+            "target": 1
+          },
+          "expires_at": null
+        },
+        {
+          "id": "core_keeper_of_keys",
+          "source": "core",
+          "title": "Three-Night Watch",
+          "flavor": "Maintain any household habit or avoidance streak for 3 consecutive days.",
+          "xp": 250,
+          "rarity": "epic",
+          "rule": {
+            "primitive": "streak_days",
+            "streak_id": "any",
+            "target_days": 3
+          },
+          "progress": {
+            "current": 0,
+            "target": 3
+          },
+          "expires_at": null
+        }
+      ],
+      "unlocked": []
+    },
+    "group_chat": [],
+    "almanac_today": [],
+    "weekly_recap": null
+  }
+}

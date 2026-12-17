@@ -1,0 +1,93 @@
+"""Live Narrator Persona selector (`select.home_chronicle_narrator_persona`)."""
+
+from __future__ import annotations
+
+from homeassistant.components.select import SelectEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .config_flow import merge_entry_config
+from .const import (
+    CONF_NARRATOR_PERSONA,
+    CONF_OPERATING_MODE,
+    DEFAULT_OPERATING_MODE,
+    DOMAIN,
+    FULL_PERSONAS,
+    LITE_PERSONAS,
+    MODE_FULL,
+    PERSONA_HOME_NARRATOR,
+    PERSONA_OFF,
+)
+from .storage import HomeChronicleStoreManager
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up `select.home_chronicle_narrator_persona`."""
+    store: HomeChronicleStoreManager = hass.data[DOMAIN]["manager"]
+    async_add_entities([HomeChroniclePersonaSelect(hass, entry, store)])
+
+
+class HomeChroniclePersonaSelect(SelectEntity):
+    """Live switcher between `off`, `home_narrator`, and Full Mode personas."""
+
+    _attr_should_poll = False
+    _attr_icon = "mdi:account-voice"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        store: HomeChronicleStoreManager,
+    ) -> None:
+        """Initialize the persona selector entity."""
+        self.hass = hass
+        self._entry = entry
+        self._store = store
+        self._unsub: CALLBACK_TYPE | None = None
+        self._attr_unique_id = f"{DOMAIN}_narrator_persona"
+        self._attr_name = "HomeChronicle Narrator Persona"
+        self.entity_id = f"select.{DOMAIN}_narrator_persona"
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to store/config updates."""
+        self._unsub = self._store.async_subscribe(self._on_update)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe cleanly."""
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+    @callback
+    def _on_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def options(self) -> list[str]:
+        """Return available persona IDs for the active operating mode."""
+        cfg = merge_entry_config(self._entry)
+        mode = str(cfg.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
+        personas = FULL_PERSONAS if mode == MODE_FULL else LITE_PERSONAS
+        return [PERSONA_OFF, *personas]
+
+    @property
+    def current_option(self) -> str:
+        """Return currently selected persona ID."""
+        cfg = merge_entry_config(self._entry)
+        cur = str(cfg.get(CONF_NARRATOR_PERSONA) or PERSONA_HOME_NARRATOR)
+        allowed = self.options
+        return cur if cur in allowed else PERSONA_HOME_NARRATOR
+
+    async def async_select_option(self, option: str) -> None:
+        """Persist live persona switch into ConfigEntry `options`."""
+        if option not in self.options:
+            return
+        new_options = dict(self._entry.options)
+        new_options[CONF_NARRATOR_PERSONA] = option
+        self.hass.config_entries.async_update_entry(self._entry, options=new_options)
+        self.async_write_ha_state()

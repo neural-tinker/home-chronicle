@@ -1,0 +1,30 @@
+dismiss_quest:
+  name: "Dismiss Quest"
+  description: "Remove an active LLM-generated quest from HomeChronicle."
+  fields:
+    quest_id:
+      name: "Quest ID"
+      description: "Identifier of the active LLM quest to dismiss."
+      required: true
+      example: "llm_a1b2c3d4"
+      selector:
+        text: {}
+reroll_quests:
+  name: "Reroll Quests"
+  description: "Trigger a guarded Assist / LLM quest refresh consuming 1 priority budget credit."
+  fields: {}
+dismiss_chat_message:
+  name: "Dismiss Chat Message"
+  description: "Mark an Appliance Group Chat message as dismissed."
+  fields:
+    message_id:
+      name: "Message ID"
+      description: "Identifier of the Group Chat message to dismiss."
+      required: true
+      example: "msg_9f8e7d6c5b"
+      selector:
+        text: {}
+trigger_weekly_recap:
+  name: "Trigger Weekly Recap"
+  description: "Generate a structured Household RPG Recap summary."
+  fields: {}

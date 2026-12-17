@@ -1,0 +1,4022 @@
+/**
+ * forge-ha Static GitHub Pages Home Assistant Sandbox Harness
+ *
+ * Runs 100% in-memory in any static browser environment (GitHub Pages / local HTTP)
+ * with zero external CDN imports:
+ *   1. Registers lightweight `<ha-card>`, `<ha-icon>`, `<hui-panel-view>`, `<ha-entity-picker>`,
+ *      `<ha-icon-picker>`, and `<ha-selector>` shims + `window.loadCardHelpers()`.
+ *   2. Emulates a reference-diffed Home Assistant `hass` object with 5 interactive fake entity
+ *      domains (`light`, `weather` + `sun`, `sensor` + `binary_sensor`, `climate`, `media_player`),
+ *      localized `formatEntity*` helpers, and `sessionStorage`-backed `frontend/*_user_data`.
+ *   3. Emulates Python Custom Integration WebSocket APIs (`<domain>/get_state`, `<domain>/subscribe`,
+ *      `<domain>/mutate`, `<domain>/household_users`), custom `<domain>.*` Python services, ACLs, and
+ *      authenticated `/api/<domain>/image` uploads & signed URLs in memory.
+ */
+
+function deepClone(val) {
+  if (val === null || typeof val !== "object") return val;
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(val);
+    } catch (_) {}
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function escapeSandboxHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/* -------------------------------------------------------------------------- */
+/* 1. Lightweight `<ha-card>`, `<ha-icon>`, `<hui-panel-view>` & Selectors    */
+/* -------------------------------------------------------------------------- */
+
+const SANDBOX_FALLBACK_MDI_PATH =
+  "M12,2A10,10 0 1,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4M12,9A3,3 0 1,0 15,12A3,3 0 0,0 12,9Z";
+
+const SANDBOX_MDI_PATHS = Object.freeze({
+  "mdi:cog":
+    "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z",
+  "mdi:close":
+    "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  "mdi:restore":
+    "M13,3A9,9 0 0,0 4,12H1L4.89,15.89L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3Z",
+  "mdi:shield-lock":
+    "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7C13.4,7 14.8,8.1 14.8,9.5V11C15.4,11 16,11.6 16,12.3V15.8C16,16.4 15.4,17 14.7,17H9.2C8.6,17 8,16.4 8,15.7V12.2C8,11.6 8.6,11 9.2,11V9.5C9.2,8.1 10.6,7 12,7M12,8.2C11.2,8.2 10.5,8.7 10.5,9.5V11H13.5V9.5C13.5,8.7 12.8,8.2 12,8.2Z",
+  "mdi:shield-lock-outline":
+    "M21,11C21,16.55 17.16,21.74 12,23C6.84,21.74 3,16.55 3,11V5L12,1L21,5V11M12,21C15.75,20 19,15.54 19,11.22V6.3L12,3.18L5,6.3V11.22C5,15.54 8.25,20 12,21M14.8,11V9.5C14.8,8.1 13.4,7 12,7C10.6,7 9.2,8.1 9.2,9.5V11C8.6,11 8,11.6 8,12.2V15.7C8,16.4 8.6,17 9.2,17H14.7C15.4,17 16,16.4 16,15.8V12.3C16,11.6 15.4,11 14.8,11M13.5,11H10.5V9.5C10.5,8.7 11.2,8.2 12,8.2C12.8,8.2 13.5,8.7 13.5,9.5V11Z",
+  "mdi:lock":
+    "M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
+  "mdi:lock-open-variant":
+    "M18,1C15.24,1 13,3.24 13,6V8H4A2,2 0 0,0 2,10V20A2,2 0 0,0 4,22H16A2,2 0 0,0 18,20V10A2,2 0 0,0 16,8H15V6A3,3 0 0,1 18,3A3,3 0 0,1 21,6V8H23V6C23,3.24 20.76,1 18,1M10,13A2,2 0 0,1 12,15A2,2 0 0,1 10,17A2,2 0 0,1 8,15A2,2 0 0,1 10,13Z",
+  "mdi:plus": "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  "mdi:minus": "M19,13H5V11H19V13Z",
+  "mdi:check": "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  "mdi:delete": "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z",
+  "mdi:pencil":
+    "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
+  "mdi:refresh":
+    "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
+  "mdi:magnify":
+    "M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
+  "mdi:filter-variant": "M6,13H18V11H6M3,6V8H21V6M10,18H14V16H10V18Z",
+  "mdi:tune":
+    "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
+  "mdi:play": "M8,5.14V19.14L19,12.14L8,5.14Z",
+  "mdi:pause": "M14,19H18V5H14M6,19H10V5H6V19Z",
+  "mdi:stop": "M18,18H6V6H18V18Z",
+  "mdi:chevron-left": "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z",
+  "mdi:chevron-right": "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
+  "mdi:chevron-up": "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z",
+  "mdi:chevron-down": "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
+  "mdi:dots-vertical":
+    "M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z",
+  "mdi:eye":
+    "M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z",
+  "mdi:eye-off":
+    "M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z",
+  "mdi:information-outline":
+    "M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z",
+  "mdi:alert-circle-outline":
+    "M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z",
+  "mdi:upload": "M9,16V10H5L12,3L19,10H15V16H9M5,20V18H19V20H5Z",
+  "mdi:download": "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
+  "mdi:star-four-points": "M12,1L9,9L1,12L9,15L12,23L15,15L23,12L15,9L12,1Z",
+  "mdi:ceiling-light": "M8 9H16L21 16H3L8 9M11 2H13V7H11V2M12 19A3 3 0 0 0 15 16H9A3 3 0 0 0 12 19Z",
+  "mdi:flash": "M7 2V13H10V22L17 10H13L17 2H7Z",
+  "mdi:lightning-bolt": "M11 15H6L13 1V9H18L11 23V15Z",
+  "mdi:motion-sensor":
+    "M10 2A2 2 0 0 1 12 4A2 2 0 0 1 10 6A2 2 0 0 1 8 4A2 2 0 0 1 10 2M15.89 8.11C15.5 7.72 14.83 7 13.53 7H11C9.6 7 8.5 5.9 8.5 4.5H7C7 6.45 8.27 8.1 10 8.7V13.5L7.2 16.3L8.6 17.7L12 14.3V10H13.1L15.1 12H18V10.5H15.8L14.5 9.2M18.5 3.5L17.4 4.6C18.4 5.6 19 7 19 8.5H20.5C20.5 6.6 19.7 4.8 18.5 3.5M16.3 5.7L15.2 6.8C15.7 7.3 16 8 16 8.5H17.5C17.5 7.4 17 6.4 16.3 5.7Z",
+  "mdi:speaker-wireless":
+    "M12 12A3 3 0 0 0 9 15A3 3 0 0 0 12 18A3 3 0 0 0 15 15A3 3 0 0 0 12 12M12 20A5 5 0 0 1 7 15A5 5 0 0 1 12 10A5 5 0 0 1 17 15A5 5 0 0 1 12 20M12 4A2 2 0 0 1 14 6A2 2 0 0 1 12 8C10.89 8 10 7.1 10 6C10 4.89 10.89 4 12 4M17 2H7C5.89 2 5 2.89 5 4V20A2 2 0 0 0 7 22H17A2 2 0 0 0 19 20V4C19 2.89 18.1 2 17 2Z",
+  "mdi:thermometer":
+    "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z",
+  "mdi:weather-partly-cloudy":
+    "M12.74 5.47C15.1 6.5 16.35 9.03 15.92 11.46C17.19 12.56 18 14.19 18 16V16.17C19.65 16.58 21 18.14 21 20A4 4 0 0 1 17 24H6A5 5 0 0 1 1 19C1 16.36 3.06 14.22 5.65 14.03C6.63 11.67 8.95 10 11.67 10C12.35 10 13 10.11 13.62 10.31C13.86 8.7 13 7.05 11.45 6.37C9.9 5.69 8.1 6.24 7.21 7.64L5.53 6.57C7 4.24 10.03 4.29 12.74 5.47M12 2L13.09 4.26L15.5 4.63L13.75 6.34L14.18 8.75L12 7.61L9.82 8.75L10.25 6.34L8.5 4.63L10.91 4.26L12 2Z",
+  "mdi:white-balance-sunny":
+    "M3.55 19.09L4.96 20.5L6.76 18.71L5.34 17.29M12 6C8.69 6 6 8.69 6 12S8.69 18 12 18 18 15.31 18 12C18 8.68 15.31 6 12 6M20 13H23V11H20M17.24 18.71L19.04 20.5L20.45 19.09L18.66 17.29M20.45 5L19.04 3.6L17.24 5.39L18.66 6.81M13 1H11V4H13M6.76 5.39L4.96 3.6L3.55 5L5.34 6.81L6.76 5.39M1 13H4V11H1M13 20H11V23H13",
+  "mdi:gauge":
+    "M12 16A3 3 0 0 1 9 13C9 11.88 9.61 10.9 10.5 10.39L20.21 4.77L14.68 14.35C14.18 15.33 13.17 16 12 16M12 3C13.81 3 15.5 3.5 16.97 4.32L14.87 5.53C14 5.19 13 5 12 5A8 8 0 0 0 4 13C4 15.21 4.89 17.21 6.34 18.65H6.35C6.74 19.04 6.74 19.67 6.35 20.06C5.96 20.45 5.32 20.45 4.93 20.07V20.07C3.12 18.26 2 15.76 2 13A10 10 0 0 1 12 3M22 13C22 15.76 20.88 18.26 19.07 20.07V20.07C18.68 20.45 18.05 20.45 17.66 20.06C17.27 19.67 17.27 19.04 17.66 18.65V18.65C19.11 17.2 20 15.21 20 13C20 12 19.81 11 19.46 10.1L20.67 8C21.5 9.5 22 11.18 22 13Z",
+  "mdi:water-percent":
+    "M12 3.25C12 3.25 6 10 6 14C6 17.32 8.69 20 12 20A6 6 0 0 0 18 14C18 10 12 3.25 12 3.25M14.47 9.97L15.53 11.03L9.53 17.03L8.47 15.97M9.75 10A1.25 1.25 0 0 1 11 11.25A1.25 1.25 0 0 1 9.75 12.5A1.25 1.25 0 0 1 8.5 11.25A1.25 1.25 0 0 1 9.75 10M14.25 14.5A1.25 1.25 0 0 1 15.5 15.75A1.25 1.25 0 0 1 14.25 17A1.25 1.25 0 0 1 13 15.75A1.25 1.25 0 0 1 14.25 14.5Z",
+  "mdi:battery-high":
+    "M16 18H8V6H16M16.67 4H15V2H9V4H7.33A1.33 1.33 0 0 0 6 5.33V20.67C6 21.4 6.6 22 7.33 22H16.67A1.33 1.33 0 0 0 18 20.67V5.33C18 4.6 17.4 4 16.67 4M15 14H9V17H15V14M15 10H9V13H15V10Z",
+  "mdi:solar-power":
+    "M4 2H20L22 14H2L4 2M4.24 10H9.67L9.89 6H4.91L4.24 10M14.11 6L14.33 10H19.76L19.09 6H14.11M11.67 10H12.33L12.11 6H11.89L11.67 10M11 16H13V20H17V22H7V20H11V16Z",
+  "mdi:hvac":
+    "M12 2A10 10 0 1 0 22 12A10 10 0 0 0 12 2M12 4A8 8 0 0 1 19.93 11H15.82A4 4 0 0 0 13 8.18V4.07A8 8 0 0 1 12 4M11 4.07V8.18A4 4 0 0 0 8.18 11H4.07A8 8 0 0 1 11 4.07M12 10A2 2 0 1 1 10 12A2 2 0 0 1 12 10M4.07 13H8.18A4 4 0 0 0 11 15.82V19.93A8 8 0 0 1 4.07 13M13 19.93V15.82A4 4 0 0 0 15.82 13H19.93A8 8 0 0 1 13 19.93Z",
+  "mdi:chart-bar": "M22 21H2V3H4V19H6V10H10V19H12V6H16V19H18V14H22V21Z",
+  "mdi:chart-line": "M16 11.78L20.24 4.45L21.97 5.45L16.74 14.5L10.23 10.75L5.46 19H22V21H2V3H4V17.54L9.5 8L16 11.78Z",
+  "mdi:chart-donut":
+    "M13 2.05V5.08C16.39 5.57 19 8.47 19 12C19 12.9 18.82 13.75 18.5 14.54L21.12 16.07C21.68 14.83 22 13.45 22 12C22 6.82 18.05 2.55 13 2.05M12 19A7 7 0 0 1 5 12C5 8.47 7.61 5.57 11 5.08V2.05C5.94 2.55 2 6.81 2 12A10 10 0 0 0 17.66 20.24L16.05 17.57C14.9 18.47 13.5 19 12 19Z",
+  "mdi:home-lightning-bolt": "M12 3L2 12H5V20H19V12H22L12 3M11.5 18V14H9L12.5 7V11H15L11.5 18Z",
+  "mdi:sofa":
+    "M4 11V8A3 3 0 0 1 7 5H17A3 3 0 0 1 20 8V11A2 2 0 0 1 22 13V18H20V16H4V18H2V13A2 2 0 0 1 4 11M6 8V11H18V8A1 1 0 0 0 17 7H7A1 1 0 0 0 6 8Z",
+  "mdi:cart-outline":
+    "M17 18A2 2 0 0 1 19 20A2 2 0 0 1 17 22C15.89 22 15 21.1 15 20C15 18.89 15.89 18 17 18M1 2H4.27L5.21 4H20A1 1 0 0 1 21 5C21 5.17 20.95 5.34 20.88 5.5L17.3 11.97C16.96 12.58 16.3 13 15.55 13H8.1L7.2 14.63L7.17 14.75A0.25 0.25 0 0 0 7.42 15H19V17H7C5.89 17 5 16.1 5 15C5 14.65 5.09 14.32 5.24 14.04L6.6 11.59L3 4H1V2M7 18A2 2 0 0 1 9 20A2 2 0 0 1 7 22C5.89 22 5 21.1 5 20C5 18.89 5.89 18 7 18M16 11L18.78 6H6.14L8.5 11H16Z",
+  "mdi:shield-crown-outline":
+    "M21 11C21 16.55 17.16 21.74 12 23C6.84 21.74 3 16.55 3 11V5L12 1L21 5V11M12 21C15.75 20 19 15.54 19 11.22V6.3L12 3.18L5 6.3V11.22C5 15.54 8.25 20 12 21M16 14H8V15H16V14M16 9L14 11L12 8L10 11L8 9V13H16V9Z",
+  "mdi:shield-sword-outline":
+    "M21 11C21 16.55 17.16 21.74 12 23C6.84 21.74 3 16.55 3 11V5L12 1L21 5V11M12 21C15.75 20 19 15.54 19 11.22V6.3L12 3.18L5 6.3V11.22C5 15.54 8.25 20 12 21M12.75 6L13.5 12H15V13.5H13V17H11V13.5H9V12H10.5L11.25 6H12.75Z",
+  "mdi:shield-check-outline":
+    "M21 11C21 16.55 17.16 21.74 12 23C6.84 21.74 3 16.55 3 11V5L12 1L21 5V11M12 21C15.75 20 19 15.54 19 11.22V6.3L12 3.18L5 6.3V11.22C5 15.54 8.25 20 12 21M10 17L6 13L7.41 11.59L10 14.17L16.59 7.58L18 9L10 17Z",
+  "mdi:forum-outline":
+    "M15 4V11H5.17L4 12.17V4H15M16 2H3C2.45 2 2 2.45 2 3V17L6 13H16C16.55 13 17 12.55 17 12V3C17 2.45 16.55 2 16 2M21 6H19V15H6V17C6 17.55 6.45 18 7 18H18L22 22V7C22 6.45 21.55 6 21 6Z",
+  "mdi:book-open-page-variant-outline":
+    "M19 2L14 6.5V17.5L19 13V2M6.5 5C4.55 5 2.45 5.4 1 6.5V21.16C1 21.41 1.25 21.66 1.5 21.66C1.6 21.66 1.65 21.59 1.75 21.59C3.1 20.94 5.05 20.5 6.5 20.5C8.45 20.5 10.55 20.9 12 22C13.35 21.15 15.8 20.5 17.5 20.5C19.15 20.5 20.85 20.81 22.25 21.56C22.35 21.61 22.4 21.59 22.5 21.59C22.75 21.59 23 21.34 23 21.09V6.5C22.4 6.05 21.75 5.75 21 5.5V7.5L21 19C19.9 18.65 18.7 18.5 17.5 18.5C15.8 18.5 13.35 19.15 12 20V6.5C10.55 5.4 8.45 5 6.5 5Z",
+  "mdi:dice-multiple-outline":
+    "M5 3C3.9 3 3 3.9 3 5V15C3 16.1 3.9 17 5 17H7V15H5V5H15V7H17V5C17 3.9 16.1 3 15 3H5M9 7C7.9 7 7 7.9 7 9V19C7 20.1 7.9 21 9 21H19C20.1 21 21 20.1 21 19V9C21 7.9 20.1 7 19 7H9M9 9H19V19H9V9M11.5 10.5A1.25 1.25 0 0 0 10.25 11.75A1.25 1.25 0 0 0 11.5 13A1.25 1.25 0 0 0 12.75 11.75A1.25 1.25 0 0 0 11.5 10.5M16.5 10.5A1.25 1.25 0 0 0 15.25 11.75A1.25 1.25 0 0 0 16.5 13A1.25 1.25 0 0 0 17.75 11.75A1.25 1.25 0 0 0 16.5 10.5M14 13A1.25 1.25 0 0 0 12.75 14.25A1.25 1.25 0 0 0 14 15.5A1.25 1.25 0 0 0 15.25 14.25A1.25 1.25 0 0 0 14 13M11.5 15.5A1.25 1.25 0 0 0 10.25 16.75A1.25 1.25 0 0 0 11.5 18A1.25 1.25 0 0 0 12.75 16.75A1.25 1.25 0 0 0 11.5 15.5M16.5 15.5A1.25 1.25 0 0 0 15.25 16.75A1.25 1.25 0 0 0 16.5 18A1.25 1.25 0 0 0 17.75 16.75A1.25 1.25 0 0 0 16.5 15.5Z",
+  "mdi:script-text-play-outline":
+    "M17.8 20C17.4 21.2 16.3 22 15 22H5C3.3 22 2 20.7 2 19V18H5L14.2 18C14.6 19.2 15.7 20 17 20H17.8M19 2C20.7 2 22 3.3 22 5V6H20V5C20 4.4 19.6 4 19 4C18.4 4 18 4.4 18 5V13.1C17.4 13 16.7 13 16 13.1V5C16 3.9 16.5 2.9 17.3 2.3L19 2M7 4H15V6H7V4M7 8H14V10H7V8M7 12H13V14H7V12M5 16V4C5 2.9 5.9 2 7 2H17.3C16.5 2.6 16 3.6 16 4.7V13.1C14.8 13.4 13.9 14.3 13.4 15.4L13.1 16H5M17 15L22 18L17 21V15Z",
+  "mdi:script-text-outline":
+    "M15 20A1 1 0 0 0 16 19V4H8A1 1 0 0 0 7 5V16H5V5A3 3 0 0 1 8 2H19A3 3 0 0 1 22 5V6H20V5A1 1 0 0 0 19 4A1 1 0 0 0 18 5V9L18 19A3 3 0 0 1 15 22H5A3 3 0 0 1 2 19V18H13A2 2 0 0 0 15 20M9 6H14V8H9V6M9 10H14V12H9V10M9 14H14V16H9V14Z",
+  "mdi:fire":
+    "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2Z",
+  "mdi:compass-rose":
+    "M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2M12 8.5A3.5 3.5 0 0 0 8.5 12A3.5 3.5 0 0 0 12 15.5A3.5 3.5 0 0 0 15.5 12A3.5 3.5 0 0 0 12 8.5Z",
+  "mdi:auto-fix":
+    "M7.5 5.6L5 7L6.4 4.5L5 2L7.5 3.4L10 2L8.6 4.5L10 7L7.5 5.6M19.5 15.4L22 14L20.6 16.5L22 19L19.5 17.6L17 19L18.4 16.5L17 14L19.5 15.4M22 2L20.6 4.5L22 7L19.5 5.6L17 7L18.4 4.5L17 2L19.5 3.4L22 2M13.34 12.78L15.78 10.34L13.66 8.22L11.22 10.66L13.34 12.78M14.37 7.29L16.71 9.63C17.1 10 17.1 10.65 16.71 11.04L5.04 22.71C4.65 23.1 4 23.1 3.63 22.71L1.29 20.37C0.9 20 0.9 19.35 1.29 18.96L12.96 7.29C13.35 6.9 14 6.9 14.37 7.29Z",
+  "mdi:close-circle-outline":
+    "M12 20C7.59 20 4 16.41 4 12C4 7.59 7.59 4 12 4C16.41 4 20 7.59 20 12C20 16.41 16.41 20 12 20M12 2C6.47 2 2 6.47 2 12C2 17.53 6.47 22 12 22C17.53 22 22 17.53 22 12C22 6.47 17.53 2 12 2M14.59 8L12 10.59L9.41 8L8 9.41L10.59 12L8 14.59L9.41 16L12 13.41L14.59 16L16 14.59L13.41 12L16 9.41L14.59 8Z",
+  "mdi:trophy-award":
+    "M15.2 10.7L16.6 16L12 12.2L7.4 16L8.8 10.8L4.6 7.3L10 7L12 2L14 7L19.4 7.3L15.2 10.7M14 19H13V16L12 15L11 16V19H10C8.9 19 8 19.9 8 21V22H16V21C16 19.9 15.1 19 14 19Z",
+  "mdi:robot-happy-outline":
+    "M12 2A2 2 0 0 1 14 4C14 4.74 13.6 5.39 13 5.73V7H14A7 7 0 0 1 21 14H22A1 1 0 0 1 23 15V18A1 1 0 0 1 22 19H21V20A2 2 0 0 1 19 22H5A2 2 0 0 1 3 20V19H2A1 1 0 0 1 1 18V15A1 1 0 0 1 2 14H3A7 7 0 0 1 10 7H11V5.73C10.4 5.39 10 4.74 10 4A2 2 0 0 1 12 2M10 9A5 5 0 0 0 5 14V20H19V14A5 5 0 0 0 14 9H10M8.5 13A1.5 1.5 0 0 1 10 14.5A1.5 1.5 0 0 1 8.5 16A1.5 1.5 0 0 1 7 14.5A1.5 1.5 0 0 1 8.5 13M15.5 13A1.5 1.5 0 0 1 17 14.5A1.5 1.5 0 0 1 15.5 16A1.5 1.5 0 0 1 14 14.5A1.5 1.5 0 0 1 15.5 13M12 18.5C10.5 18.5 9.2 17.8 8.5 16.8L9.8 15.9C10.3 16.5 11.1 17 12 17C12.9 17 13.7 16.5 14.2 15.9L15.5 16.8C14.8 17.8 13.5 18.5 12 18.5Z",
+  "mdi:lightning-bolt-outline":
+    "M11 9.47V11H14.76L13 14.53V13H9.24L11 9.47M13 1L6 15H11V23L18 9H13V1Z",
+  "mdi:calendar-clock-outline":
+    "M15 13H16.5V15.82L18.94 17.23L18.19 18.53L15 16.69V13M19 8H5V19H9.67C9.24 18.09 9 17.07 9 16A7 7 0 0 1 16 9C17.07 9 18.09 9.24 19 9.67V8M5 21C3.89 21 3 20.1 3 19V5C3 3.89 3.89 3 5 3H6V1H8V3H16V1H18V3H19A2 2 0 0 1 21 5V11.1C22.24 12.36 23 14.09 23 16A7 7 0 0 1 16 23C14.09 23 12.36 22.24 11.1 21H5M16 11A5 5 0 0 0 11 16A5 5 0 0 0 16 21A5 5 0 0 0 21 16A5 5 0 0 0 16 11Z",
+  "mdi:book-clock-outline":
+    "M20 11.26V4C20 2.9 19.11 2 18 2H6C4.9 2 4 2.9 4 4V20C4 21.11 4.9 22 6 22H11.11C12.37 23.24 14.09 24 16 24A7 7 0 0 0 23 17C23 14.5 21.69 12.3 20 11.26M18 4V10.29C17.37 10.11 16.7 10 16 10C12.13 10 9 13.13 9 17C9 18.1 9.26 19.14 9.72 20H6V4H9V11L11.5 9.5L14 11V4H18M16 22A5 5 0 0 1 11 17A5 5 0 0 1 16 12A5 5 0 0 1 21 17A5 5 0 0 1 16 22M16.5 13V17.25L19.36 18.94L18.61 20.16L15 18V13H16.5Z",
+  "mdi:chat-sleep-outline":
+    "M20 2H4C2.9 2 2 2.9 2 4V22L6 18H20C21.1 18 22 17.1 22 16V4C22 2.9 21.1 2 20 2M20 16H5.17L4 17.17V4H20V16M9 7H15V9L11.5 13H15V15H9V13L12.5 9H9V7Z",
+  "mdi:check-decagram-outline":
+    "M23 12L20.56 9.22L20.9 5.54L17.29 4.72L15.4 1.54L12 3L8.6 1.54L6.71 4.72L3.1 5.53L3.44 9.21L1 12L3.44 14.78L3.1 18.47L6.71 19.29L8.6 22.47L12 21L15.4 22.46L17.29 19.28L20.9 18.46L20.56 14.78L23 12M19.38 14.27L18.54 15.22L18.66 16.47L17.43 16.75L16.79 17.83L15.63 17.34L14.47 17.83L13.83 16.75L12.6 16.47L12.72 15.22L11.88 14.27L12.72 13.32L12.6 12.07L13.83 11.79L14.47 10.71L15.63 11.2L16.79 10.71L17.43 11.79L18.66 12.07L18.54 13.32L19.38 14.27M10.09 16.72L6.29 12.91L7.77 11.43L10.09 13.76L15.94 7.89L17.42 9.37L10.09 16.72Z",
+  "mdi:fridge-outline":
+    "M7 2H17A2 2 0 0 1 19 4V20A2 2 0 0 1 17 22H7A2 2 0 0 1 5 20V4A2 2 0 0 1 7 2M7 4V9H17V4H7M7 11V20H17V11H7M8 5H10V8H8V5M8 12H10V17H8V12Z",
+  "mdi:washing-machine":
+    "M18 2.01L6 2C4.89 2 4 2.89 4 4V20C4 21.11 4.89 22 6 22H18C19.11 22 20 21.11 20 20V4C20 2.89 19.11 2.01 18 2.01M18 20H6V4H18V20M10 6A1 1 0 0 1 9 7A1 1 0 0 1 8 6A1 1 0 0 1 9 5A1 1 0 0 1 10 6M14 6A1 1 0 0 1 13 7A1 1 0 0 1 12 6A1 1 0 0 1 13 5A1 1 0 0 1 14 6M12 9A5 5 0 0 0 7 14A5 5 0 0 0 12 19A5 5 0 0 0 17 14A5 5 0 0 0 12 9M12 17A3 3 0 0 1 9 14A3 3 0 0 1 12 11A3 3 0 0 1 15 14A3 3 0 0 1 12 17Z",
+  "mdi:thermostat":
+    "M12 2A10 10 0 0 0 2 12A10 10 0 0 0 12 22A10 10 0 0 0 22 12A10 10 0 0 0 12 2M12 4A8 8 0 0 1 20 12A8 8 0 0 1 12 20A8 8 0 0 1 4 12A8 8 0 0 1 12 4M12 6A6 6 0 0 0 6 12A6 6 0 0 0 12 18A6 6 0 0 0 18 12A6 6 0 0 0 12 6M12 8A4 4 0 0 1 16 12A4 4 0 0 1 12 16A4 4 0 0 1 8 12A4 4 0 0 1 12 8Z",
+});
+
+function resolveSandboxMdiPath(iconName) {
+  const clean = String(iconName || "").trim();
+  if (!clean) return SANDBOX_FALLBACK_MDI_PATH;
+  if (SANDBOX_MDI_PATHS[clean]) return SANDBOX_MDI_PATHS[clean];
+  if (clean.endsWith("-outline")) {
+    const base = clean.slice(0, -8);
+    if (SANDBOX_MDI_PATHS[base]) return SANDBOX_MDI_PATHS[base];
+  } else if (SANDBOX_MDI_PATHS[`${clean}-outline`]) {
+    return SANDBOX_MDI_PATHS[`${clean}-outline`];
+  }
+  return SANDBOX_FALLBACK_MDI_PATH;
+}
+
+function inferSandboxEntityIcon(entityId, stateObj) {
+  const explicit = stateObj?.attributes?.icon;
+  if (explicit && SANDBOX_MDI_PATHS[explicit]) return explicit;
+  const domain = String(entityId || "").split(".")[0];
+  const dc = String(stateObj?.attributes?.device_class || "").toLowerCase();
+  if (domain === "light") return "mdi:ceiling-light";
+  if (domain === "weather") return "mdi:weather-partly-cloudy";
+  if (domain === "sun") return "mdi:white-balance-sunny";
+  if (domain === "climate" || dc === "temperature") return "mdi:thermometer";
+  if (domain === "media_player") return "mdi:speaker-wireless";
+  if (domain === "binary_sensor" || dc === "occupancy" || dc === "motion") return "mdi:motion-sensor";
+  if (dc === "power") return "mdi:flash";
+  if (dc === "energy") return "mdi:solar-power";
+  if (dc === "humidity") return "mdi:water-percent";
+  if (dc === "battery") return "mdi:battery-high";
+  return "mdi:gauge";
+}
+
+function renderSandboxMdiSvg(iconName) {
+  const path = resolveSandboxMdiPath(iconName || "mdi:gauge");
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
+function formatSandboxEntityPreview(hass, stateObj) {
+  if (!stateObj) return "";
+  const domain = String(stateObj.entity_id || "").split(".")[0];
+  const attrs = stateObj.attributes || {};
+  const unit = attrs.unit_of_measurement || attrs.temperature_unit || "";
+  if (domain === "climate" && attrs.current_temperature !== undefined) {
+    return `${attrs.current_temperature} ${unit || hass?.config?.unit_system?.temperature || "°C"}`;
+  }
+  if (domain === "weather" && attrs.temperature !== undefined) {
+    return `${stateObj.state} · ${attrs.temperature}${unit || "°C"}`;
+  }
+  if (domain === "light") {
+    if (stateObj.state === "on" && attrs.brightness !== undefined) {
+      return `on · ${Math.round((Number(attrs.brightness) / 255) * 100)}%`;
+    }
+    return String(stateObj.state || "");
+  }
+  if (domain === "sun" && attrs.elevation !== undefined) {
+    return `${attrs.elevation}°`;
+  }
+  if (typeof hass?.formatEntityState === "function") {
+    try {
+      return hass.formatEntityState(stateObj);
+    } catch (_) {}
+  }
+  return unit ? `${stateObj.state} ${unit}` : String(stateObj.state ?? "");
+}
+
+const SANDBOX_COMBO_STYLES = `
+  :host {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    font-family: var(--ha-font-family-body, system-ui, -apple-system, sans-serif);
+    color: var(--primary-text-color, #212121);
+  }
+  .sbx-picker-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--secondary-text-color, #616161);
+    margin-bottom: 4px;
+  }
+  .sbx-picker-label[hidden] {
+    display: none;
+  }
+  .sbx-combo {
+    position: relative;
+    width: 100%;
+  }
+  .sbx-combo-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+  input[type="text"],
+  input[type="number"],
+  textarea,
+  select {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 52px 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--input-idle-line-color, var(--divider-color, rgba(0, 0, 0, 0.24)));
+    background: var(--ha-card-background, var(--card-background-color, #ffffff));
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  input[type="number"],
+  textarea,
+  select {
+    padding-inline-end: 10px;
+  }
+  input:focus,
+  textarea:focus,
+  select:focus {
+    border-color: var(--primary-color, #03a9f4);
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--primary-color, #03a9f4);
+    outline-offset: 2px;
+  }
+  input:disabled,
+  textarea:disabled,
+  select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .sbx-combo-actions {
+    position: absolute;
+    inset-inline-end: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .sbx-combo-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--secondary-text-color, #616161);
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .sbx-combo-btn:hover {
+    background: var(--secondary-background-color, rgba(0, 0, 0, 0.06));
+    color: var(--primary-text-color, #212121);
+  }
+  .sbx-combo-btn[hidden] {
+    display: none;
+  }
+  .sbx-combo-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    inset-inline: 0;
+    max-height: 220px;
+    overflow-y: auto;
+    z-index: 90;
+    padding: 4px;
+    border-radius: 9px;
+    border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.18)));
+    background: var(--ha-card-background, var(--card-background-color, #ffffff));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  }
+  .sbx-combo-menu[data-open="true"] {
+    display: block;
+  }
+  .sbx-combo-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--primary-text-color, #212121);
+  }
+  .sbx-combo-opt:hover,
+  .sbx-combo-opt[data-active="true"] {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 15%, transparent);
+  }
+  .sbx-combo-opt[data-selected="true"] {
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 22%, transparent);
+  }
+  .sbx-combo-opt-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+  .sbx-combo-opt-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    color: var(--state-icon-color, var(--primary-color, #03a9f4));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sbx-combo-opt-icon svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+  }
+  .sbx-combo-opt-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .sbx-combo-opt-title {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sbx-combo-opt-sub {
+    font-size: 10.5px;
+    color: var(--secondary-text-color, #616161);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sbx-combo-opt-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--secondary-background-color, rgba(0, 0, 0, 0.08));
+    color: var(--secondary-text-color, #616161);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .sbx-combo-empty {
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: var(--secondary-text-color, #616161);
+  }
+  .sbx-helper {
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--secondary-text-color, #616161);
+  }
+  .sbx-helper[hidden] {
+    display: none;
+  }
+`;
+
+if (!customElements.get("ha-card")) {
+  class ForgeSandboxHaCard extends HTMLElement {
+    static get observedAttributes() {
+      return ["header", "outlined"];
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host {
+            background: var(--ha-card-background, var(--card-background-color, #ffffff));
+            box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0, 0, 0, 0.08));
+            box-sizing: border-box;
+            border-radius: var(--ha-card-border-radius, 12px);
+            color: var(--primary-text-color, #212121);
+            display: block;
+            transition: all 0.2s ease-out;
+            position: relative;
+            border-width: var(--ha-card-border-width, 1px);
+            border-style: solid;
+            border-color: var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.12)));
+          }
+          .card-header {
+            color: var(--ha-card-header-color, var(--primary-text-color, #212121));
+            font-family: var(--ha-card-header-font-family, inherit);
+            font-size: var(--ha-card-header-font-size, 22px);
+            font-weight: 500;
+            letter-spacing: -0.012em;
+            line-height: 28px;
+            padding: 16px 16px 8px;
+            display: none;
+          }
+          :host([header]) .card-header {
+            display: block;
+          }
+        </style>
+        <div class="card-header" part="header"></div>
+        <slot></slot>
+      `;
+    }
+
+    connectedCallback() {
+      this._syncHeader();
+    }
+
+    attributeChangedCallback() {
+      this._syncHeader();
+    }
+
+    _syncHeader() {
+      const el = this.shadowRoot?.querySelector(".card-header");
+      if (!el) return;
+      const text = this.getAttribute("header") || "";
+      el.textContent = text;
+      el.style.display = text ? "block" : "none";
+    }
+  }
+  customElements.define("ha-card", ForgeSandboxHaCard);
+}
+
+if (!customElements.get("ha-icon")) {
+  class ForgeSandboxHaIcon extends HTMLElement {
+    static get isForgeSandboxShim() {
+      return true;
+    }
+
+    static get observedAttributes() {
+      return ["icon"];
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._icon = "";
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: var(--mdc-icon-size, 24px);
+            height: var(--mdc-icon-size, 24px);
+            line-height: 0;
+            vertical-align: middle;
+          }
+          svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+            fill: currentColor;
+          }
+        </style>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg>
+      `;
+      this._pathEl = this.shadowRoot.querySelector("path");
+    }
+
+    connectedCallback() {
+      this._syncIcon();
+    }
+
+    attributeChangedCallback() {
+      this._syncIcon();
+    }
+
+    set icon(val) {
+      const next = val ? String(val) : "";
+      this._icon = next;
+      if (this.getAttribute("icon") !== next) {
+        if (next) {
+          this.setAttribute("icon", next);
+        } else {
+          this.removeAttribute("icon");
+        }
+      } else {
+        this._syncIcon();
+      }
+    }
+
+    get icon() {
+      return this._icon || this.getAttribute("icon") || "";
+    }
+
+    _syncIcon() {
+      if (!this._pathEl) return;
+      const name = this._icon || this.getAttribute("icon") || "";
+      this._pathEl.setAttribute("d", resolveSandboxMdiPath(name));
+    }
+  }
+  customElements.define("ha-icon", ForgeSandboxHaIcon);
+}
+
+if (!customElements.get("hui-panel-view")) {
+  class ForgeSandboxPanelView extends HTMLElement {
+    constructor() {
+      super();
+      this.isPanel = true;
+    }
+  }
+  customElements.define("hui-panel-view", ForgeSandboxPanelView);
+}
+
+if (!customElements.get("ha-entity-picker")) {
+  class ForgeSandboxHaEntityPicker extends HTMLElement {
+    static get isForgeSandboxShim() {
+      return true;
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._hass = null;
+      this._value = "";
+      this._label = "";
+      this._placeholder = "Search or select entity...";
+      this._helper = "";
+      this._disabled = false;
+      this._required = false;
+      this._allowCustomEntity = true;
+      this._includeDomains = null;
+      this._excludeDomains = null;
+      this._includeDeviceClasses = null;
+      this._entityFilter = null;
+      this._isOpen = false;
+      this._isFiltering = false;
+      this._activeIdx = -1;
+      this._options = [];
+      this._buildDOM();
+    }
+
+    set hass(v) {
+      this._hass = v;
+      if (this._isOpen) this._renderOptions();
+    }
+    get hass() {
+      return this._hass;
+    }
+
+    set value(v) {
+      this._value = v === null || v === undefined ? "" : String(v);
+      this._syncInput();
+    }
+    get value() {
+      return this._value;
+    }
+
+    set label(v) {
+      this._label = v ? String(v) : "";
+      this._syncMeta();
+    }
+    get label() {
+      return this._label;
+    }
+
+    set placeholder(v) {
+      this._placeholder = v ? String(v) : "Search or select entity...";
+      this._syncMeta();
+    }
+    get placeholder() {
+      return this._placeholder;
+    }
+
+    set helper(v) {
+      this._helper = v ? String(v) : "";
+      this._syncMeta();
+    }
+    get helper() {
+      return this._helper;
+    }
+
+    set disabled(v) {
+      this._disabled = Boolean(v);
+      this._syncMeta();
+    }
+    get disabled() {
+      return this._disabled;
+    }
+
+    set required(v) {
+      this._required = Boolean(v);
+    }
+    get required() {
+      return this._required;
+    }
+
+    set allowCustomEntity(v) {
+      this._allowCustomEntity = v !== false;
+    }
+    get allowCustomEntity() {
+      return this._allowCustomEntity;
+    }
+
+    set includeDomains(v) {
+      this._includeDomains = Array.isArray(v) ? v : v ? [String(v)] : null;
+      if (this._isOpen) this._renderOptions();
+    }
+    get includeDomains() {
+      return this._includeDomains;
+    }
+
+    set excludeDomains(v) {
+      this._excludeDomains = Array.isArray(v) ? v : v ? [String(v)] : null;
+      if (this._isOpen) this._renderOptions();
+    }
+    get excludeDomains() {
+      return this._excludeDomains;
+    }
+
+    set includeDeviceClasses(v) {
+      this._includeDeviceClasses = Array.isArray(v) ? v : v ? [String(v)] : null;
+      if (this._isOpen) this._renderOptions();
+    }
+    get includeDeviceClasses() {
+      return this._includeDeviceClasses;
+    }
+
+    set entityFilter(fn) {
+      this._entityFilter = typeof fn === "function" ? fn : null;
+      if (this._isOpen) this._renderOptions();
+    }
+    get entityFilter() {
+      return this._entityFilter;
+    }
+
+    _buildDOM() {
+      this.shadowRoot.innerHTML = `
+        <style>${SANDBOX_COMBO_STYLES}</style>
+        <label class="sbx-picker-label" hidden></label>
+        <div class="sbx-combo">
+          <div class="sbx-combo-wrap">
+            <input
+              type="text"
+              role="combobox"
+              autocomplete="off"
+              spellcheck="false"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-label="Entity"
+            />
+            <div class="sbx-combo-actions">
+              <button type="button" class="sbx-combo-btn" data-role="clear" aria-label="Clear entity" tabindex="-1" hidden>&times;</button>
+              <button type="button" class="sbx-combo-btn" data-role="toggle" aria-label="Toggle entity list" tabindex="-1">&#9662;</button>
+            </div>
+          </div>
+          <div class="sbx-combo-menu" role="listbox" data-open="false"></div>
+        </div>
+        <div class="sbx-helper" hidden></div>
+      `;
+
+      this._labelEl = this.shadowRoot.querySelector(".sbx-picker-label");
+      this._inputEl = this.shadowRoot.querySelector("input");
+      this._clearBtn = this.shadowRoot.querySelector('[data-role="clear"]');
+      this._toggleBtn = this.shadowRoot.querySelector('[data-role="toggle"]');
+      this._menuEl = this.shadowRoot.querySelector(".sbx-combo-menu");
+      this._helperEl = this.shadowRoot.querySelector(".sbx-helper");
+
+      this._syncMeta();
+      this._syncInput();
+
+      this._inputEl.addEventListener("focus", () => {
+        if (!this._disabled) this._openMenu(false);
+      });
+      this._inputEl.addEventListener("click", () => {
+        if (!this._disabled && !this._isOpen) this._openMenu(false);
+      });
+      this._inputEl.addEventListener("input", () => {
+        const trimmed = this._inputEl.value.trim();
+        this._clearBtn.hidden = !trimmed || this._disabled;
+        this._activeIdx = 0;
+        this._openMenu(true);
+        if (trimmed === "") {
+          this._commit("");
+        } else if (this._hass?.states?.[trimmed]) {
+          this._commit(trimmed, false);
+        }
+      });
+      this._inputEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          if (!this._isOpen) this._openMenu(this._isFiltering);
+          if (this._options.length > 0) {
+            this._activeIdx = (this._activeIdx + 1) % this._options.length;
+            this._renderOptions();
+            this._menuEl.querySelector(`[data-opt-idx="${this._activeIdx}"]`)?.scrollIntoView({ block: "nearest" });
+          }
+        } else if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          if (!this._isOpen) this._openMenu(this._isFiltering);
+          if (this._options.length > 0) {
+            this._activeIdx = this._activeIdx <= 0 ? this._options.length - 1 : this._activeIdx - 1;
+            this._renderOptions();
+            this._menuEl.querySelector(`[data-opt-idx="${this._activeIdx}"]`)?.scrollIntoView({ block: "nearest" });
+          }
+        } else if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (this._isOpen && this._activeIdx >= 0 && this._options[this._activeIdx]) {
+            this._commit(this._options[this._activeIdx].entityId);
+          } else if (this._allowCustomEntity) {
+            this._commit(this._inputEl.value.trim());
+          }
+        } else if (ev.key === "Escape" && this._isOpen) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this._isFiltering = false;
+          this._syncInput();
+          this._closeMenu();
+        }
+      });
+      this._inputEl.addEventListener("blur", () => {
+        const trimmed = this._inputEl.value.trim();
+        const validCustom =
+          trimmed === "" ||
+          Boolean(this._hass?.states?.[trimmed]) ||
+          (this._allowCustomEntity && /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(trimmed));
+        this._isFiltering = false;
+        this._closeMenu();
+        if (trimmed !== this._value && validCustom) {
+          this._commit(trimmed);
+        } else {
+          this._syncInput();
+        }
+      });
+
+      this._clearBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+      this._clearBtn.addEventListener("click", () => {
+        if (this._disabled) return;
+        this._commit("");
+        this._inputEl.focus();
+        this._openMenu(false);
+      });
+
+      this._toggleBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+      this._toggleBtn.addEventListener("click", () => {
+        if (this._disabled) return;
+        if (this._isOpen) {
+          this._closeMenu();
+        } else {
+          this._inputEl.focus();
+          this._openMenu(false);
+        }
+      });
+    }
+
+    _syncMeta() {
+      if (!this._inputEl) return;
+      this._labelEl.textContent = this._label;
+      this._labelEl.hidden = !this._label;
+      this._inputEl.placeholder = this._placeholder;
+      this._inputEl.ariaLabel = this._label || "Entity";
+      this._inputEl.disabled = this._disabled;
+      this._toggleBtn.disabled = this._disabled;
+      this._helperEl.textContent = this._helper;
+      this._helperEl.hidden = !this._helper;
+      this._clearBtn.hidden = !this._value || this._disabled;
+    }
+
+    _syncInput() {
+      if (!this._inputEl) return;
+      if (this.shadowRoot.activeElement !== this._inputEl || !this._isFiltering) {
+        this._inputEl.value = this._value;
+      }
+      this._clearBtn.hidden = !(this._inputEl.value || this._value) || this._disabled;
+    }
+
+    _getMatchingEntities() {
+      const states = this._hass?.states || {};
+      const incDom = this._includeDomains ? new Set(this._includeDomains.map((d) => String(d).toLowerCase())) : null;
+      const excDom = this._excludeDomains ? new Set(this._excludeDomains.map((d) => String(d).toLowerCase())) : null;
+      const incDc = this._includeDeviceClasses
+        ? new Set(this._includeDeviceClasses.map((d) => String(d).toLowerCase()))
+        : null;
+      const needle = this._isFiltering ? this._inputEl.value.trim().toLowerCase() : "";
+
+      const list = [];
+      for (const [entityId, st] of Object.entries(states)) {
+        if (!entityId || !st) continue;
+        const domain = entityId.split(".")[0].toLowerCase();
+        if (incDom && !incDom.has(domain)) continue;
+        if (excDom && excDom.has(domain)) continue;
+        const dc = String(st.attributes?.device_class || "").toLowerCase();
+        if (incDc && !incDc.has(dc)) continue;
+        if (this._entityFilter && !this._entityFilter(st)) continue;
+
+        const friendly =
+          st.attributes?.friendly_name ||
+          entityId
+            .split(".")[1]
+            .replace(/_/g, " ")
+            .replace(/\b\w/g, (c) => c.toUpperCase());
+        const badge = formatSandboxEntityPreview(this._hass, st);
+        const unit = st.attributes?.unit_of_measurement || st.attributes?.temperature_unit || "";
+
+        if (needle) {
+          const hay = `${entityId} ${friendly} ${domain} ${dc} ${unit} ${badge}`.toLowerCase();
+          if (!hay.includes(needle)) continue;
+        }
+
+        list.push({
+          entityId,
+          friendly,
+          icon: inferSandboxEntityIcon(entityId, st),
+          badge,
+        });
+      }
+
+      list.sort((a, b) => a.friendly.localeCompare(b.friendly));
+      return list;
+    }
+
+    _renderOptions() {
+      this._options = this._getMatchingEntities();
+      if (this._activeIdx >= this._options.length) {
+        this._activeIdx = this._options.length - 1;
+      }
+      if (this._options.length === 0) {
+        this._menuEl.innerHTML = `<div class="sbx-combo-empty">No matching entities — press Enter to use custom ID.</div>`;
+        return;
+      }
+      this._menuEl.innerHTML = this._options
+        .map(
+          (opt, idx) => `
+            <div
+              class="sbx-combo-opt"
+              role="option"
+              data-opt-idx="${idx}"
+              data-entity-option="${escapeSandboxHtml(opt.entityId)}"
+              data-active="${idx === this._activeIdx}"
+              data-selected="${opt.entityId === this._value}"
+              aria-selected="${opt.entityId === this._value}"
+            >
+              <div class="sbx-combo-opt-left">
+                <span class="sbx-combo-opt-icon">${renderSandboxMdiSvg(opt.icon)}</span>
+                <div class="sbx-combo-opt-text">
+                  <span class="sbx-combo-opt-title">${escapeSandboxHtml(opt.friendly)}</span>
+                  <span class="sbx-combo-opt-sub">${escapeSandboxHtml(opt.entityId)}</span>
+                </div>
+              </div>
+              ${opt.badge ? `<span class="sbx-combo-opt-badge">${escapeSandboxHtml(opt.badge)}</span>` : ""}
+            </div>
+          `
+        )
+        .join("");
+
+      for (const optEl of this._menuEl.querySelectorAll(".sbx-combo-opt")) {
+        const selectOpt = (ev) => {
+          ev.preventDefault();
+          const chosen = this._options[Number(optEl.dataset.optIdx)];
+          if (chosen) this._commit(chosen.entityId);
+        };
+        optEl.addEventListener("mousedown", selectOpt);
+        optEl.addEventListener("click", selectOpt);
+      }
+    }
+
+    _openMenu(filtering) {
+      this._isOpen = true;
+      this._isFiltering = Boolean(filtering);
+      this._menuEl.dataset.open = "true";
+      this._inputEl.setAttribute("aria-expanded", "true");
+      this._renderOptions();
+    }
+
+    _closeMenu() {
+      this._isOpen = false;
+      this._activeIdx = -1;
+      this._menuEl.dataset.open = "false";
+      this._inputEl.setAttribute("aria-expanded", "false");
+    }
+
+    _commit(nextVal, shouldClose = true) {
+      const clean = String(nextVal ?? "").trim();
+      const changed = clean !== this._value;
+      this._value = clean;
+      if (shouldClose) {
+        this._isFiltering = false;
+        this._syncInput();
+        this._closeMenu();
+      } else {
+        this._clearBtn.hidden = !clean || this._disabled;
+      }
+      if (changed) {
+        this.dispatchEvent(
+          new CustomEvent("value-changed", {
+            detail: { value: clean },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+    }
+  }
+  customElements.define("ha-entity-picker", ForgeSandboxHaEntityPicker);
+}
+
+if (!customElements.get("ha-icon-picker")) {
+  class ForgeSandboxHaIconPicker extends HTMLElement {
+    static get isForgeSandboxShim() {
+      return true;
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._hass = null;
+      this._value = "";
+      this._label = "";
+      this._placeholder = "mdi:gauge";
+      this._disabled = false;
+      this._isOpen = false;
+      this._isFiltering = false;
+      this._activeIdx = -1;
+      this._options = [];
+      this._buildDOM();
+    }
+
+    set hass(v) {
+      this._hass = v;
+    }
+    get hass() {
+      return this._hass;
+    }
+
+    set value(v) {
+      this._value = v === null || v === undefined ? "" : String(v);
+      this._syncInput();
+    }
+    get value() {
+      return this._value;
+    }
+
+    set label(v) {
+      this._label = v ? String(v) : "";
+      this._syncMeta();
+    }
+    get label() {
+      return this._label;
+    }
+
+    set placeholder(v) {
+      this._placeholder = v ? String(v) : "mdi:gauge";
+      this._syncMeta();
+    }
+    get placeholder() {
+      return this._placeholder;
+    }
+
+    set disabled(v) {
+      this._disabled = Boolean(v);
+      this._syncMeta();
+    }
+    get disabled() {
+      return this._disabled;
+    }
+
+    _buildDOM() {
+      this.shadowRoot.innerHTML = `
+        <style>${SANDBOX_COMBO_STYLES}</style>
+        <label class="sbx-picker-label" hidden></label>
+        <div class="sbx-combo">
+          <div class="sbx-combo-wrap">
+            <input
+              type="text"
+              role="combobox"
+              autocomplete="off"
+              spellcheck="false"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-label="Icon"
+            />
+            <div class="sbx-combo-actions">
+              <button type="button" class="sbx-combo-btn" data-role="clear" aria-label="Clear icon" tabindex="-1" hidden>&times;</button>
+              <button type="button" class="sbx-combo-btn" data-role="toggle" aria-label="Toggle icon list" tabindex="-1">&#9662;</button>
+            </div>
+          </div>
+          <div class="sbx-combo-menu" role="listbox" data-open="false"></div>
+        </div>
+      `;
+
+      this._labelEl = this.shadowRoot.querySelector(".sbx-picker-label");
+      this._inputEl = this.shadowRoot.querySelector("input");
+      this._clearBtn = this.shadowRoot.querySelector('[data-role="clear"]');
+      this._toggleBtn = this.shadowRoot.querySelector('[data-role="toggle"]');
+      this._menuEl = this.shadowRoot.querySelector(".sbx-combo-menu");
+
+      this._syncMeta();
+      this._syncInput();
+
+      this._inputEl.addEventListener("focus", () => {
+        if (!this._disabled) this._openMenu(false);
+      });
+      this._inputEl.addEventListener("click", () => {
+        if (!this._disabled && !this._isOpen) this._openMenu(false);
+      });
+      this._inputEl.addEventListener("input", () => {
+        const trimmed = this._inputEl.value.trim();
+        this._clearBtn.hidden = !trimmed || this._disabled;
+        this._activeIdx = 0;
+        this._openMenu(true);
+        if (trimmed === "") {
+          this._commit("");
+        } else if (SANDBOX_MDI_PATHS[trimmed]) {
+          this._commit(trimmed, false);
+        }
+      });
+      this._inputEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          if (!this._isOpen) this._openMenu(this._isFiltering);
+          if (this._options.length > 0) {
+            this._activeIdx = (this._activeIdx + 1) % this._options.length;
+            this._renderOptions();
+          }
+        } else if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          if (!this._isOpen) this._openMenu(this._isFiltering);
+          if (this._options.length > 0) {
+            this._activeIdx = this._activeIdx <= 0 ? this._options.length - 1 : this._activeIdx - 1;
+            this._renderOptions();
+          }
+        } else if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (this._isOpen && this._activeIdx >= 0 && this._options[this._activeIdx]) {
+            this._commit(this._options[this._activeIdx]);
+          } else {
+            this._commit(this._inputEl.value.trim());
+          }
+        } else if (ev.key === "Escape" && this._isOpen) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this._isFiltering = false;
+          this._syncInput();
+          this._closeMenu();
+        }
+      });
+      this._inputEl.addEventListener("blur", () => {
+        const trimmed = this._inputEl.value.trim();
+        const valid = trimmed === "" || /^mdi:[a-z0-9-]+$/i.test(trimmed);
+        this._isFiltering = false;
+        this._closeMenu();
+        if (trimmed !== this._value && valid) {
+          this._commit(trimmed);
+        } else {
+          this._syncInput();
+        }
+      });
+
+      this._clearBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+      this._clearBtn.addEventListener("click", () => {
+        if (this._disabled) return;
+        this._commit("");
+        this._inputEl.focus();
+        this._openMenu(false);
+      });
+
+      this._toggleBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+      this._toggleBtn.addEventListener("click", () => {
+        if (this._disabled) return;
+        if (this._isOpen) this._closeMenu();
+        else {
+          this._inputEl.focus();
+          this._openMenu(false);
+        }
+      });
+    }
+
+    _syncMeta() {
+      if (!this._inputEl) return;
+      this._labelEl.textContent = this._label;
+      this._labelEl.hidden = !this._label;
+      this._inputEl.placeholder = this._placeholder;
+      this._inputEl.ariaLabel = this._label || "Icon";
+      this._inputEl.disabled = this._disabled;
+      this._toggleBtn.disabled = this._disabled;
+      this._clearBtn.hidden = !this._value || this._disabled;
+    }
+
+    _syncInput() {
+      if (!this._inputEl) return;
+      if (this.shadowRoot.activeElement !== this._inputEl || !this._isFiltering) {
+        this._inputEl.value = this._value;
+      }
+      this._clearBtn.hidden = !(this._inputEl.value || this._value) || this._disabled;
+    }
+
+    _renderOptions() {
+      const needle = this._isFiltering ? this._inputEl.value.trim().toLowerCase() : "";
+      this._options = Object.keys(SANDBOX_MDI_PATHS).filter(
+        (iconId) => !needle || iconId.toLowerCase().includes(needle)
+      );
+      if (this._activeIdx >= this._options.length) {
+        this._activeIdx = this._options.length - 1;
+      }
+      if (this._options.length === 0) {
+        this._menuEl.innerHTML = `<div class="sbx-combo-empty">No matching built-in icons — press Enter to use custom mdi:* name.</div>`;
+        return;
+      }
+      this._menuEl.innerHTML = this._options
+        .map(
+          (iconId, idx) => `
+            <div
+              class="sbx-combo-opt"
+              role="option"
+              data-opt-idx="${idx}"
+              data-icon-option="${escapeSandboxHtml(iconId)}"
+              data-active="${idx === this._activeIdx}"
+              data-selected="${iconId === this._value}"
+              aria-selected="${iconId === this._value}"
+            >
+              <div class="sbx-combo-opt-left">
+                <span class="sbx-combo-opt-icon">${renderSandboxMdiSvg(iconId)}</span>
+                <div class="sbx-combo-opt-text">
+                  <span class="sbx-combo-opt-title">${escapeSandboxHtml(iconId)}</span>
+                </div>
+              </div>
+            </div>
+          `
+        )
+        .join("");
+
+      for (const optEl of this._menuEl.querySelectorAll(".sbx-combo-opt")) {
+        const selectOpt = (ev) => {
+          ev.preventDefault();
+          const chosen = this._options[Number(optEl.dataset.optIdx)];
+          if (chosen) this._commit(chosen);
+        };
+        optEl.addEventListener("mousedown", selectOpt);
+        optEl.addEventListener("click", selectOpt);
+      }
+    }
+
+    _openMenu(filtering) {
+      this._isOpen = true;
+      this._isFiltering = Boolean(filtering);
+      this._menuEl.dataset.open = "true";
+      this._inputEl.setAttribute("aria-expanded", "true");
+      this._renderOptions();
+    }
+
+    _closeMenu() {
+      this._isOpen = false;
+      this._activeIdx = -1;
+      this._menuEl.dataset.open = "false";
+      this._inputEl.setAttribute("aria-expanded", "false");
+    }
+
+    _commit(nextVal, shouldClose = true) {
+      const clean = String(nextVal ?? "").trim();
+      const changed = clean !== this._value;
+      this._value = clean;
+      if (shouldClose) {
+        this._isFiltering = false;
+        this._syncInput();
+        this._closeMenu();
+      } else {
+        this._clearBtn.hidden = !clean || this._disabled;
+      }
+      if (changed) {
+        this.dispatchEvent(
+          new CustomEvent("value-changed", {
+            detail: { value: clean },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+    }
+  }
+  customElements.define("ha-icon-picker", ForgeSandboxHaIconPicker);
+}
+
+if (!customElements.get("ha-selector")) {
+  class ForgeSandboxHaSelector extends HTMLElement {
+    static get isForgeSandboxShim() {
+      return true;
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._hass = null;
+      this._selector = null;
+      this._value = undefined;
+      this._label = "";
+      this._helper = "";
+      this._disabled = false;
+      this._required = false;
+      this._innerEl = null;
+      this._renderedKindSig = "";
+    }
+
+    set hass(v) {
+      this._hass = v;
+      if (this._innerEl && "hass" in this._innerEl) {
+        this._innerEl.hass = v;
+      }
+    }
+    get hass() {
+      return this._hass;
+    }
+
+    set selector(v) {
+      this._selector = v && typeof v === "object" ? v : {};
+      this._renderSelector();
+    }
+    get selector() {
+      return this._selector;
+    }
+
+    set value(v) {
+      this._value = v;
+      this._syncValue();
+    }
+    get value() {
+      return this._value;
+    }
+
+    set label(v) {
+      this._label = v ? String(v) : "";
+      this._syncProps();
+    }
+    get label() {
+      return this._label;
+    }
+
+    set helper(v) {
+      this._helper = v ? String(v) : "";
+      this._syncProps();
+    }
+    get helper() {
+      return this._helper;
+    }
+
+    set disabled(v) {
+      this._disabled = Boolean(v);
+      this._syncProps();
+    }
+    get disabled() {
+      return this._disabled;
+    }
+
+    set required(v) {
+      this._required = Boolean(v);
+    }
+    get required() {
+      return this._required;
+    }
+
+    _emit(nextValue) {
+      this._value = nextValue;
+      this.dispatchEvent(
+        new CustomEvent("value-changed", {
+          detail: { value: nextValue },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
+
+    _renderSelector() {
+      const sel = this._selector || {};
+      const kind = Object.keys(sel)[0] || "text";
+      const spec = sel[kind] && typeof sel[kind] === "object" ? sel[kind] : {};
+      const sig = `${kind}:${JSON.stringify(spec)}`;
+      if (sig === this._renderedKindSig && this._innerEl) {
+        this._syncProps();
+        this._syncValue();
+        return;
+      }
+      this._renderedKindSig = sig;
+      this.shadowRoot.innerHTML = `<style>${SANDBOX_COMBO_STYLES}</style>`;
+      this._innerEl = null;
+
+      if (kind === "entity") {
+        const picker = document.createElement("ha-entity-picker");
+        const domFilter = spec.domain ?? spec.include_domains ?? spec.filter?.domain ?? null;
+        const excFilter = spec.exclude_domains ?? null;
+        const dcFilter = spec.device_class ?? spec.filter?.device_class ?? null;
+        if (domFilter) picker.includeDomains = domFilter;
+        if (excFilter) picker.excludeDomains = excFilter;
+        if (dcFilter) picker.includeDeviceClasses = dcFilter;
+        picker.hass = this._hass;
+        picker.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          this._emit(ev.detail?.value ?? "");
+        });
+        this._innerEl = picker;
+        this.shadowRoot.appendChild(picker);
+      } else if (kind === "icon") {
+        const picker = document.createElement("ha-icon-picker");
+        if (spec.placeholder) picker.placeholder = spec.placeholder;
+        picker.hass = this._hass;
+        picker.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          this._emit(ev.detail?.value ?? "");
+        });
+        this._innerEl = picker;
+        this.shadowRoot.appendChild(picker);
+      } else if (kind === "boolean") {
+        const wrap = document.createElement("label");
+        wrap.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;cursor:pointer;";
+        const span = document.createElement("span");
+        span.dataset.role = "lbl";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.style.cssText = "width:17px;height:17px;accent-color:var(--primary-color,#03a9f4);";
+        cb.addEventListener("change", () => this._emit(cb.checked));
+        wrap.append(span, cb);
+        this._innerEl = cb;
+        this.shadowRoot.appendChild(wrap);
+      } else if (kind === "number") {
+        const lbl = document.createElement("label");
+        lbl.className = "sbx-picker-label";
+        const inp = document.createElement("input");
+        inp.type = spec.mode === "slider" && spec.min !== undefined && spec.max !== undefined ? "range" : "number";
+        if (spec.min !== undefined) inp.min = String(spec.min);
+        if (spec.max !== undefined) inp.max = String(spec.max);
+        if (spec.step !== undefined) inp.step = String(spec.step);
+        inp.addEventListener("input", () => {
+          const n = Number(inp.value);
+          if (Number.isFinite(n)) this._emit(n);
+        });
+        this._innerEl = inp;
+        this.shadowRoot.append(lbl, inp);
+      } else if (kind === "select") {
+        const lbl = document.createElement("label");
+        lbl.className = "sbx-picker-label";
+        const selEl = document.createElement("select");
+        for (const opt of spec.options || []) {
+          const o = document.createElement("option");
+          if (opt && typeof opt === "object") {
+            o.value = String(opt.value ?? "");
+            o.textContent = String(opt.label ?? opt.value ?? "");
+          } else {
+            o.value = String(opt);
+            o.textContent = String(opt);
+          }
+          selEl.appendChild(o);
+        }
+        selEl.addEventListener("change", () => this._emit(selEl.value));
+        this._innerEl = selEl;
+        this.shadowRoot.append(lbl, selEl);
+      } else if (kind === "color_rgb") {
+        const lbl = document.createElement("label");
+        lbl.className = "sbx-picker-label";
+        const inp = document.createElement("input");
+        inp.type = "color";
+        inp.style.cssText = "width:44px;height:30px;padding:0;border-radius:6px;";
+        inp.addEventListener("input", () => {
+          const hex = inp.value.replace(/^#/, "");
+          const rgb = [
+            parseInt(hex.slice(0, 2), 16) || 0,
+            parseInt(hex.slice(2, 4), 16) || 0,
+            parseInt(hex.slice(4, 6), 16) || 0,
+          ];
+          this._emit(rgb);
+        });
+        this._innerEl = inp;
+        this.shadowRoot.append(lbl, inp);
+      } else {
+        const lbl = document.createElement("label");
+        lbl.className = "sbx-picker-label";
+        const inp = spec.multiline ? document.createElement("textarea") : document.createElement("input");
+        if (!spec.multiline) inp.type = spec.type || "text";
+        inp.addEventListener("input", () => this._emit(inp.value));
+        this._innerEl = inp;
+        this.shadowRoot.append(lbl, inp);
+      }
+
+      this._syncProps();
+      this._syncValue();
+    }
+
+    _syncProps() {
+      if (!this._innerEl) return;
+      if (this._innerEl.tagName === "HA-ENTITY-PICKER" || this._innerEl.tagName === "HA-ICON-PICKER") {
+        this._innerEl.label = this._label;
+        this._innerEl.disabled = this._disabled;
+        if ("helper" in this._innerEl) this._innerEl.helper = this._helper;
+        return;
+      }
+      const inlineLbl = this.shadowRoot.querySelector('[data-role="lbl"]');
+      if (inlineLbl) inlineLbl.textContent = this._label;
+      const blockLbl = this.shadowRoot.querySelector(".sbx-picker-label");
+      if (blockLbl) {
+        blockLbl.textContent = this._label;
+        blockLbl.hidden = !this._label;
+      }
+      this._innerEl.disabled = this._disabled;
+      this._innerEl.ariaLabel = this._label || "Selector";
+    }
+
+    _syncValue() {
+      if (!this._innerEl) return;
+      if (this._innerEl.tagName === "HA-ENTITY-PICKER" || this._innerEl.tagName === "HA-ICON-PICKER") {
+        this._innerEl.value = this._value ?? "";
+      } else if (this._innerEl.type === "checkbox") {
+        this._innerEl.checked = Boolean(this._value);
+      } else if (this._innerEl.type === "color" && Array.isArray(this._value)) {
+        const [r = 3, g = 169, b = 244] = this._value;
+        this._innerEl.value = `#${[r, g, b].map((n) => Math.max(0, Math.min(255, Number(n) || 0)).toString(16).padStart(2, "0")).join("")}`;
+      } else if (this.shadowRoot.activeElement !== this._innerEl) {
+        this._innerEl.value = this._value === null || this._value === undefined ? "" : String(this._value);
+      }
+    }
+  }
+  customElements.define("ha-selector", ForgeSandboxHaSelector);
+}
+
+if (typeof window.loadCardHelpers !== "function") {
+  window.loadCardHelpers = async () => ({
+    createCardElement(cardConfig) {
+      const rawType = String(cardConfig?.type || "");
+      const tag = rawType.startsWith("custom:") ? rawType.slice(7) : `hui-${rawType}-card`;
+      const el = document.createElement(tag);
+      if (typeof el.setConfig === "function") {
+        el.setConfig(cardConfig);
+      }
+      return el;
+    },
+    showAlertDialog(_el, params) {
+      console.info("[sandbox-dialog:alert]", params?.title || "", params?.text || "");
+    },
+    showConfirmationDialog(_el, params) {
+      console.info("[sandbox-dialog:confirm]", params?.title || "", params?.text || "");
+      return Promise.resolve(true);
+    },
+    computeCssColor(color) {
+      const known = new Set([
+        "primary", "accent", "red", "pink", "purple", "deep-purple", "indigo",
+        "blue", "light-blue", "cyan", "teal", "green", "light-green", "lime",
+        "yellow", "amber", "orange", "deep-orange", "brown", "grey", "blue-grey",
+      ]);
+      return known.has(String(color)) ? `var(--${color}-color)` : String(color || "");
+    },
+    computeCssVariableName(color) {
+      return `--${String(color || "primary")}-color`;
+    },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2. Seed 5 Fake Entity Domains & Registry Context                           */
+/* -------------------------------------------------------------------------- */
+
+const USERS = {
+  admin: {
+    id: "sbx_user_admin_01",
+    name: "Alex (Admin)",
+    is_owner: true,
+    is_admin: true,
+    credentials: [{ auth_provider_type: "homeassistant", auth_provider_id: null }],
+    mfa_modules: [],
+  },
+  member: {
+    id: "sbx_user_member_02",
+    name: "Sam (Household Member)",
+    is_owner: false,
+    is_admin: false,
+    credentials: [{ auth_provider_type: "homeassistant", auth_provider_id: null }],
+    mfa_modules: [],
+  },
+  guest: {
+    id: "sbx_user_member_03",
+    name: "Taylor (Household Member)",
+    is_owner: false,
+    is_admin: false,
+    credentials: [{ auth_provider_type: "homeassistant", auth_provider_id: null }],
+    mfa_modules: [],
+  },
+};
+
+function buildDefaultFakeStates(extraEntities = {}) {
+  const ts = nowIso();
+  const makeState = (entity_id, state, attributes) => ({
+    entity_id,
+    state: String(state),
+    attributes: { ...attributes },
+    last_changed: ts,
+    last_updated: ts,
+    context: { id: `sbx_${Math.random().toString(36).slice(2, 10)}`, parent_id: null, user_id: null },
+  });
+
+  const base = {
+    "light.living_room": makeState("light.living_room", "on", {
+      friendly_name: "Living Room Light",
+      icon: "mdi:ceiling-light",
+      supported_color_modes: ["hs", "brightness"],
+      color_mode: "hs",
+      brightness: 196,
+      hs_color: [199, 78],
+      rgb_color: [56, 189, 248],
+      supported_features: 32,
+    }),
+    "weather.home": makeState("weather.home", "partlycloudy", {
+      friendly_name: "Home Weather",
+      temperature: 21.5,
+      temperature_unit: "°C",
+      humidity: 54,
+      pressure: 1015,
+      pressure_unit: "hPa",
+      wind_speed: 14.2,
+      wind_speed_unit: "km/h",
+      wind_bearing: 235,
+      visibility: 16,
+      visibility_unit: "km",
+      supported_features: 3,
+    }),
+    "sun.sun": makeState("sun.sun", "above_horizon", {
+      friendly_name: "Sun",
+      elevation: 41.8,
+      azimuth: 196.4,
+      rising: false,
+      next_dawn: new Date(Date.now() + 14 * 3600 * 1000).toISOString(),
+      next_setting: new Date(Date.now() + 5 * 3600 * 1000).toISOString(),
+    }),
+    "sensor.energy_usage": makeState("sensor.energy_usage", "1.84", {
+      friendly_name: "Home Power Load",
+      unit_of_measurement: "kW",
+      device_class: "power",
+      state_class: "measurement",
+      icon: "mdi:flash",
+    }),
+    "binary_sensor.motion_occupancy": makeState("binary_sensor.motion_occupancy", "on", {
+      friendly_name: "Living Room Occupancy",
+      device_class: "occupancy",
+      icon: "mdi:motion-sensor",
+    }),
+    "climate.living_room": makeState("climate.living_room", "heat_cool", {
+      friendly_name: "Living Room Thermostat",
+      hvac_modes: ["off", "heat", "cool", "heat_cool"],
+      hvac_action: "idle",
+      current_temperature: 21.4,
+      temperature: 22.0,
+      target_temp_low: 20.0,
+      target_temp_high: 23.5,
+      min_temp: 15,
+      max_temp: 30,
+      target_temp_step: 0.5,
+      unit_of_measurement: "°C",
+      supported_features: 3,
+    }),
+    "media_player.lounge_speaker": makeState("media_player.lounge_speaker", "playing", {
+      friendly_name: "Lounge Speaker",
+      volume_level: 0.48,
+      is_volume_muted: false,
+      media_content_type: "music",
+      media_title: "Solaris Drift",
+      media_artist: "Open Home Ensemble",
+      media_duration: 248,
+      media_position: 84,
+      icon: "mdi:speaker-wireless",
+      supported_features: 152463,
+    }),
+  };
+
+  for (const [entityId, rawSpec] of Object.entries(extraEntities || {})) {
+    if (!entityId || !entityId.includes(".") || base[entityId]) continue;
+    const domain = entityId.split(".")[0];
+    if (rawSpec && typeof rawSpec === "object" && rawSpec.state !== undefined) {
+      base[entityId] = makeState(entityId, rawSpec.state, {
+        friendly_name:
+          rawSpec.attributes?.friendly_name ||
+          entityId.split(".")[1].replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        ...(rawSpec.attributes || {}),
+      });
+    } else if (domain === "weather") {
+      base[entityId] = makeState(entityId, "sunny", { ...base["weather.home"].attributes, friendly_name: entityId });
+    } else if (domain === "light") {
+      base[entityId] = makeState(entityId, "on", { ...base["light.living_room"].attributes, friendly_name: entityId });
+    } else if (domain === "climate") {
+      base[entityId] = makeState(entityId, "heat", { ...base["climate.living_room"].attributes, friendly_name: entityId });
+    } else if (domain === "media_player") {
+      base[entityId] = makeState(entityId, "paused", { ...base["media_player.lounge_speaker"].attributes, friendly_name: entityId });
+    } else if (domain === "binary_sensor" || domain === "switch") {
+      base[entityId] = makeState(entityId, "on", { friendly_name: entityId });
+    } else {
+      base[entityId] = makeState(entityId, "42", { friendly_name: entityId, unit_of_measurement: "%" });
+    }
+  }
+
+  return base;
+}
+
+function buildForecastEntries(weatherStateObj) {
+  const baseTemp = Number(weatherStateObj?.attributes?.temperature ?? 21);
+  const condCycle = ["sunny", "partlycloudy", "cloudy", "rainy", "partlycloudy", "sunny"];
+  const startCond = String(weatherStateObj?.state || "partlycloudy");
+  return Array.from({ length: 6 }, (_, idx) => ({
+    datetime: new Date(Date.now() + (idx + 1) * 3 * 3600 * 1000).toISOString(),
+    condition: idx === 0 ? startCond : condCycle[idx % condCycle.length],
+    temperature: Number((baseTemp + Math.sin(idx) * 2.4).toFixed(1)),
+    templow: Number((baseTemp - 4.2 + Math.cos(idx) * 1.2).toFixed(1)),
+    precipitation_probability: condCycle[idx % condCycle.length].includes("rain") ? 65 : 10,
+    wind_speed: Number((Number(weatherStateObj?.attributes?.wind_speed ?? 12) + idx * 1.1).toFixed(1)),
+  }));
+}
+
+function createPlaceholderImageDataUri(label = "Media") {
+  const safe = String(label).replace(/[<>&"]/g, "").slice(0, 22);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180" viewBox="0 0 240 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0284c7"/><stop offset="100%" stop-color="#1e293b"/></linearGradient></defs><rect width="240" height="180" rx="16" fill="url(#g)"/><circle cx="72" cy="64" r="18" fill="#38bdf8" opacity="0.5"/><path d="M24 148l56-48 42 34 36-26 58 40H24z" fill="#e0f2fe" opacity="0.28"/><text x="120" y="102" text-anchor="middle" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="14" font-weight="700">${safe}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 3. Fake Python Custom Integration Store, WS, Service & Media Runtime       */
+/* -------------------------------------------------------------------------- */
+
+class FakePythonIntegrationBackend {
+  constructor(config, onLog) {
+    this.config = config;
+    this.domain = config.domain || "";
+    this.slug = config.slug || "";
+    this.onLog = onLog;
+    this.storageSessionKey = `forge_sbx_store_${this.domain || this.slug}`;
+    this.mediaMap = new Map();
+    this.subscribers = new Set();
+    this.processedOps = [];
+    this.state = this._loadOrSeedState();
+  }
+
+  _normalizeSeedUserIds(node) {
+    const knownUserIds = new Set(Object.values(USERS).map((u) => u.id));
+    const remap = (val) => {
+      if (!val || typeof val !== "object") return val;
+      if (Array.isArray(val)) {
+        for (const item of val) remap(item);
+        return val;
+      }
+      if (typeof val.owner_id === "string" && val.owner_id && !knownUserIds.has(val.owner_id)) {
+        val.owner_id = USERS.admin.id;
+        if ("owner_name" in val) val.owner_name = USERS.admin.name;
+      }
+      if (typeof val.user_id === "string" && val.user_id && !knownUserIds.has(val.user_id)) {
+        val.user_id = USERS.admin.id;
+        if ("user_name" in val) val.user_name = USERS.admin.name;
+      }
+      if (Array.isArray(val.shared_user_ids)) {
+        val.shared_user_ids = val.shared_user_ids.filter((id) => knownUserIds.has(id));
+      }
+      for (const child of Object.values(val)) {
+        if (child && typeof child === "object") remap(child);
+      }
+      return val;
+    };
+    return remap(node);
+  }
+
+  _buildDefaultIntegrationSeed() {
+    const seeded = deepClone(this.config.initial_integration_state || null);
+    if (seeded && typeof seeded === "object") {
+      const normalized = this._normalizeSeedUserIds({
+        ...seeded,
+        revision: Number(seeded.revision || 1),
+        global_settings: { admin_lock: true, admin_control_only: false, ...(seeded.global_settings || {}) },
+        card_settings: { ...(seeded.card_settings || {}) },
+      });
+      return normalized;
+    }
+    return {
+      revision: 1,
+      global_settings: { admin_lock: true, admin_control_only: false },
+      card_settings: {},
+      records: {
+        rec_demo_1: {
+          id: "rec_demo_1",
+          name: "Sample Household Item",
+          title: "Sample Household Item",
+          checked: false,
+          completed: false,
+          quantity: 1,
+          category: "General",
+          owner_id: USERS.admin.id,
+          shared_user_ids: [USERS.member.id, USERS.guest.id],
+          updated_at: Date.now(),
+        },
+      },
+    };
+  }
+
+  _loadOrSeedState() {
+    try {
+      const raw = window.sessionStorage.getItem(this.storageSessionKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return this._normalizeSeedUserIds(parsed);
+        }
+      }
+    } catch (_) {}
+    return this._buildDefaultIntegrationSeed();
+  }
+
+  _persist() {
+    try {
+      window.sessionStorage.setItem(this.storageSessionKey, JSON.stringify(this.state));
+    } catch (_) {}
+  }
+
+  reset() {
+    try {
+      window.sessionStorage.removeItem(this.storageSessionKey);
+    } catch (_) {}
+    this.mediaMap.clear();
+    this.processedOps = [];
+    this.state = this._buildDefaultIntegrationSeed();
+    this._notifySubscribers();
+  }
+
+  resolveSignedMediaUrl(filenameOrUrl) {
+    const raw = String(filenameOrUrl || "").split("?")[0];
+    const fname = raw.split("/").pop() || "";
+    if (!fname) return "";
+    if (this.mediaMap.has(fname)) {
+      return this.mediaMap.get(fname);
+    }
+    const placeholder = createPlaceholderImageDataUri(fname.slice(0, 8));
+    this.mediaMap.set(fname, placeholder);
+    return placeholder;
+  }
+
+  _signMediaInSnapshot(snapshot) {
+    const visit = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item);
+        return;
+      }
+      if (typeof node.image_id === "string" && node.image_id) {
+        node.image_url = this.resolveSignedMediaUrl(node.image_id);
+      } else if (typeof node.image_url === "string" && node.image_url.includes(`/api/${this.domain}/image/`)) {
+        node.image_url = this.resolveSignedMediaUrl(node.image_url);
+      }
+      if (node.image && typeof node.image === "object") {
+        const imgId = node.image.image_id || node.image.url;
+        if (imgId) {
+          node.image.url = this.resolveSignedMediaUrl(imgId);
+        }
+      }
+      for (const child of Object.values(node)) {
+        if (child && typeof child === "object") visit(child);
+      }
+    };
+    const out = deepClone(snapshot);
+    visit(out);
+    return out;
+  }
+
+  _userCanAccessEntry(user, entry) {
+    if (!entry || typeof entry !== "object") return true;
+    if (!entry.owner_id) return true;
+    const uid = user?.id || "";
+    if (!uid) return true;
+    if (entry.owner_id === uid) return true;
+    return Array.isArray(entry.shared_user_ids) && entry.shared_user_ids.includes(uid);
+  }
+
+  getStateForUser(user) {
+    const snapshot = this._signMediaInSnapshot(this.state);
+    if (user?.id && Array.isArray(snapshot.lists)) {
+      snapshot.lists = snapshot.lists.filter((entry) => this._userCanAccessEntry(user, entry));
+    }
+    return snapshot;
+  }
+
+  subscribe(userGetter, callback) {
+    const entry = { userGetter, callback };
+    this.subscribers.add(entry);
+    try {
+      callback(this.getStateForUser(userGetter()));
+    } catch (_) {}
+    return () => {
+      this.subscribers.delete(entry);
+    };
+  }
+
+  _notifySubscribers() {
+    for (const sub of Array.from(this.subscribers)) {
+      try {
+        sub.callback(this.getStateForUser(sub.userGetter()));
+      } catch (_) {}
+    }
+  }
+
+  async uploadImageFromFormData(formData) {
+    const file = formData?.get?.("file");
+    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const ext = file?.type === "image/jpeg" ? "jpg" : file?.type === "image/webp" ? "webp" : "png";
+    const imageId = `${hex}.${ext}`;
+    let dataUri = createPlaceholderImageDataUri(file?.name || "Uploaded");
+    if (file && typeof FileReader !== "undefined") {
+      dataUri = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || dataUri));
+        reader.onerror = () => resolve(dataUri);
+        reader.readAsDataURL(file);
+      });
+    }
+    this.mediaMap.set(imageId, dataUri);
+    this.onLog("HTTP POST", `/api/${this.domain}/image -> ${imageId} (signed data URI)`);
+    return { image_id: imageId, url: dataUri };
+  }
+
+  _findPrimaryCollectionKey(payload = {}) {
+    const excluded = new Set([
+      "global_settings",
+      "card_settings",
+      "processed_ops",
+      "schema_version",
+      "revision",
+      "updated_at",
+      "history",
+    ]);
+    if (typeof payload.collection === "string" && this.state[payload.collection]) {
+      return payload.collection;
+    }
+    if ((payload.store_id || payload.storeId || payload.list_id || payload.listId) && this.state.lists) {
+      return "lists";
+    }
+    // Prefer arrays (e.g. lists, items, tasks) over empty fallback objects
+    for (const [k, v] of Object.entries(this.state)) {
+      if (excluded.has(k)) continue;
+      if (Array.isArray(v)) return k;
+    }
+    for (const [k, v] of Object.entries(this.state)) {
+      if (excluded.has(k)) continue;
+      if (v && typeof v === "object" && Object.keys(v).length > 0) return k;
+    }
+    for (const [k, v] of Object.entries(this.state)) {
+      if (excluded.has(k)) continue;
+      if (v && typeof v === "object") return k;
+    }
+    this.state.records = this.state.records || {};
+    return "records";
+  }
+
+  _cloneDefaultAislesFromSiblings() {
+    if (Array.isArray(this.state.lists)) {
+      for (const existing of this.state.lists) {
+        if (Array.isArray(existing?.visible_aisles) && existing.visible_aisles.length > 0) {
+          const defaults = existing.visible_aisles.filter((a) => a && a.is_default !== false);
+          if (defaults.length > 0) return deepClone(defaults);
+          return deepClone(existing.visible_aisles);
+        }
+      }
+    }
+    return [
+      { id: "produce", name: "Produce", is_default: true },
+      { id: "bakery", name: "Bakery", is_default: true },
+      { id: "meat-seafood", name: "Meat & Seafood", is_default: true },
+      { id: "deli", name: "Deli", is_default: true },
+      { id: "dairy-eggs", name: "Dairy & Eggs", is_default: true },
+      { id: "frozen", name: "Frozen", is_default: true },
+      { id: "pantry", name: "Pantry", is_default: true },
+      { id: "beverages", name: "Beverages", is_default: true },
+      { id: "snacks", name: "Snacks", is_default: true },
+      { id: "household", name: "Household", is_default: true },
+      { id: "personal-care", name: "Personal Care", is_default: true },
+      { id: "uncategorized", name: "Uncategorized", is_default: true },
+    ];
+  }
+
+  _upsertHistoryEntry(storeObj, item, nowTs) {
+    if (!Array.isArray(this.state.history)) return null;
+    const cleanName = String(item?.name || "").trim();
+    if (!cleanName) return null;
+    const key = cleanName.toLowerCase().replace(/\s+/g, " ");
+    let entry = this.state.history.find((h) => h && h.key === key);
+    if (!entry) {
+      entry = {
+        key,
+        name: cleanName,
+        default_aisle_id: item.aisle_id || "uncategorized",
+        store_aisle_overrides: {},
+        last_description: String(item.description || ""),
+        last_quantity: String(item.quantity || "1"),
+        image: item.image ? deepClone(item.image) : null,
+        last_used: nowTs,
+        last_purchased: null,
+        purchases: [],
+      };
+      this.state.history.push(entry);
+    } else {
+      entry.name = cleanName;
+      if (item.aisle_id) {
+        entry.default_aisle_id = item.aisle_id;
+        if (storeObj?.id) {
+          entry.store_aisle_overrides = entry.store_aisle_overrides || {};
+          entry.store_aisle_overrides[storeObj.id] = item.aisle_id;
+        }
+      }
+      if (item.description !== undefined) entry.last_description = String(item.description || "");
+      if (item.quantity !== undefined) entry.last_quantity = String(item.quantity || "1");
+      if (item.image !== undefined) entry.image = item.image ? deepClone(item.image) : null;
+      entry.last_used = nowTs;
+    }
+    return entry;
+  }
+
+  _checkMutationPermission(user, lowerAct, payload) {
+    const isAdmin = Boolean(user?.is_admin);
+    if (isAdmin) return;
+    const gs = this.state?.global_settings || {};
+    const cardSettingsLocked = Boolean(gs.admin_lock ?? gs.admin_control_only);
+    const adminLocked = Boolean(gs.admin_control_only);
+    const hasGranularLocks =
+      "admin_lock_card_settings" in gs ||
+      "admin_lock_global_history" in gs ||
+      "admin_lock_inlist_history" in gs ||
+      "admin_lock_list_creation" in gs;
+
+    const throwUnauth = (msg = "You do not have permission for this action.") => {
+      const err = new Error(msg);
+      err.code = "unauthorized";
+      throw err;
+    };
+
+    if (lowerAct === "update_global_settings" || lowerAct === "set_admin_lock") {
+      throwUnauth();
+    }
+    if (lowerAct === "update_card_settings") {
+      if (cardSettingsLocked && (!hasGranularLocks || gs.admin_lock_card_settings !== false)) {
+        throwUnauth("Card settings are locked to Home Assistant Administrators.");
+      }
+      return;
+    }
+    if (!adminLocked) return;
+    if (
+      lowerAct === "create_store" ||
+      lowerAct === "create_list" ||
+      lowerAct === "add_store" ||
+      lowerAct === "add_list"
+    ) {
+      if (gs.admin_lock_list_creation === true) {
+        throwUnauth("Creating new lists is locked to Home Assistant Administrators.");
+      }
+      return;
+    }
+    if (lowerAct === "update_history" || lowerAct === "delete_history") {
+      const isInList = String(payload?.source || "") === "inlist";
+      if (isInList && gs.admin_lock_inlist_history === true) {
+        throwUnauth("Deleting lookup history is locked to Home Assistant Administrators.");
+      }
+      if (!isInList && gs.admin_lock_global_history !== false) {
+        throwUnauth("Managing household history is locked to Home Assistant Administrators.");
+      }
+    }
+  }
+
+  mutate(user, action, payload = {}, opId = null) {
+    if (opId && this.processedOps.includes(opId)) {
+      return {
+        state: this.getStateForUser(user),
+        meta: { deduplicated: true, op_id: opId, revision: this.state.revision || 1 },
+      };
+    }
+
+    const act = String(action || "").trim();
+    const lowerAct = act.toLowerCase();
+    this._checkMutationPermission(user, lowerAct, payload);
+
+    let extraMeta = {};
+
+    if (lowerAct === "update_global_settings" || lowerAct === "set_admin_lock") {
+      this.state.global_settings = {
+        ...(this.state.global_settings || {}),
+        ...deepClone(payload),
+      };
+    } else if (lowerAct === "update_card_settings") {
+      const cardType = String(payload.card_type || this.slug || "card");
+      const cardId = String(payload.card_id || "default");
+      const slotKey = `${cardType}:${cardId}`;
+      this.state.card_settings = this.state.card_settings || {};
+      this.state.card_settings[slotKey] = {
+        card_type: cardType,
+        card_id: cardId,
+        updated_at: Date.now(),
+        settings: deepClone(payload.settings || {}),
+        base_config: deepClone(payload.base_config || {}),
+      };
+    } else if (lowerAct === "upsert_record") {
+      const id = String(payload.id || `rec_${Date.now().toString(36)}`);
+      this.state.records = this.state.records || {};
+      this.state.records[id] = { ...(this.state.records[id] || {}), ...deepClone(payload), id };
+    } else if (lowerAct === "delete_record") {
+      const id = String(payload.id || "");
+      if (this.state.records && id) {
+        delete this.state.records[id];
+      }
+    } else {
+      extraMeta = this._applyGenericDomainAction(user, lowerAct, payload) || {};
+    }
+
+    this.state.revision = Number(this.state.revision || 1) + 1;
+    this.state.updated_at = Date.now();
+    if (opId) {
+      this.processedOps.push(opId);
+      if (this.processedOps.length > 256) this.processedOps.shift();
+    }
+    this._persist();
+    const snapshot = this.getStateForUser(user);
+    this._notifySubscribers();
+    return { state: snapshot, meta: { revision: this.state.revision, ...extraMeta } };
+  }
+
+  _applyGenericDomainAction(user, lowerAct, payload) {
+    // Intelligent generic reducer for custom integration domain collections (lists, stores, items, aisles, history, records)
+    const nowTs = Date.now();
+    const listContainer = this.state.lists;
+    let targetListId = payload.store_id || payload.storeId || payload.list_id || payload.listId;
+
+    // Support service-style `store` (name or id) lookup when `store_id` is omitted (e.g. `aisle_flow.add_item`)
+    if (!targetListId && payload.store && Array.isArray(listContainer)) {
+      const needle = String(payload.store).trim().toLowerCase();
+      const matched = listContainer.find(
+        (l) => l && (String(l.id || "").toLowerCase() === needle || String(l.name || "").toLowerCase().includes(needle))
+      );
+      if (matched) targetListId = matched.id;
+    }
+
+    // 1. Create list / store
+    if (
+      lowerAct === "create_store" ||
+      lowerAct === "add_store" ||
+      lowerAct === "create_list" ||
+      lowerAct === "add_list" ||
+      lowerAct.includes("create_list") ||
+      lowerAct.includes("add_list") ||
+      lowerAct.includes("create_store") ||
+      lowerAct.includes("add_store")
+    ) {
+      const id = String(payload.id || payload.store_id || payload.list_id || `list_${nowTs.toString(36)}`);
+      const newList = {
+        id,
+        name: String(payload.name || payload.title || "New List").trim() || "New List",
+        icon: String(payload.icon || "mdi:cart-outline").trim() || "mdi:cart-outline",
+        owner_id: user?.id || USERS.admin.id,
+        owner_name: user?.name || USERS.admin.name,
+        shared_user_ids: Array.isArray(payload.shared_user_ids) ? deepClone(payload.shared_user_ids) : [],
+        visible_aisles: Array.isArray(payload.visible_aisles)
+          ? deepClone(payload.visible_aisles)
+          : this._cloneDefaultAislesFromSiblings(),
+        hidden_aisles: Array.isArray(payload.hidden_aisles) ? deepClone(payload.hidden_aisles) : [],
+        items: Array.isArray(payload.items) ? deepClone(payload.items) : [],
+      };
+      if (Array.isArray(this.state.lists)) {
+        const existingIdx = this.state.lists.findIndex((l) => l && l.id === id);
+        if (existingIdx >= 0) {
+          this.state.lists[existingIdx] = { ...this.state.lists[existingIdx], ...newList };
+        } else {
+          this.state.lists.push(newList);
+        }
+      } else {
+        this.state.lists = this.state.lists || [];
+        if (Array.isArray(this.state.lists)) {
+          this.state.lists.push(newList);
+        } else {
+          this.state.lists[id] = newList;
+        }
+      }
+      return { store_id: id, list_id: id };
+    }
+
+    // 2. Global history mutations
+    if (lowerAct === "delete_history" && Array.isArray(this.state.history)) {
+      const key = String(payload.key || "").trim().toLowerCase();
+      if (key) {
+        this.state.history = this.state.history.filter((h) => h && h.key !== key);
+      }
+      return {};
+    }
+    if (lowerAct === "update_history" && Array.isArray(this.state.history)) {
+      const key = String(payload.key || "").trim().toLowerCase();
+      const entry = this.state.history.find((h) => h && h.key === key);
+      if (entry) {
+        if (payload.name !== undefined) {
+          entry.name = String(payload.name).trim() || entry.name;
+          entry.key = entry.name.toLowerCase().replace(/\s+/g, " ");
+        }
+        if (payload.default_aisle_id !== undefined) entry.default_aisle_id = String(payload.default_aisle_id);
+        if (payload.last_description !== undefined) entry.last_description = String(payload.last_description);
+        if (payload.last_quantity !== undefined) entry.last_quantity = String(payload.last_quantity);
+        if (payload.image !== undefined) entry.image = payload.image ? deepClone(payload.image) : null;
+      }
+      return {};
+    }
+
+    // 3. Targeted list / store mutations
+    if (listContainer && targetListId) {
+      const listObj = Array.isArray(listContainer)
+        ? listContainer.find((l) => l && l.id === targetListId)
+        : listContainer[targetListId];
+
+      if (listObj) {
+        listObj.items = Array.isArray(listObj.items) ? listObj.items : [];
+
+        if (
+          lowerAct === "delete_store" ||
+          lowerAct === "remove_store" ||
+          lowerAct.includes("delete_list") ||
+          lowerAct.includes("remove_list")
+        ) {
+          if (Array.isArray(listContainer)) {
+            const idx = listContainer.indexOf(listObj);
+            if (idx >= 0) listContainer.splice(idx, 1);
+          } else {
+            delete listContainer[targetListId];
+          }
+          return {};
+        }
+
+        if (lowerAct === "update_store_meta" || lowerAct === "rename_store" || lowerAct === "rename_list") {
+          if (payload.name !== undefined) listObj.name = String(payload.name).trim() || listObj.name;
+          if (payload.icon !== undefined) listObj.icon = String(payload.icon).trim() || listObj.icon;
+          return {};
+        }
+
+        if (lowerAct === "set_store_sharing" || lowerAct === "share_list") {
+          listObj.shared_user_ids = Array.isArray(listObj.shared_user_ids) ? listObj.shared_user_ids : [];
+          if (Array.isArray(payload.shared_user_ids)) {
+            listObj.shared_user_ids = Array.from(new Set(payload.shared_user_ids.map(String).filter(Boolean)));
+          } else if (payload.target_user_id) {
+            const targetUid = String(payload.target_user_id);
+            if (payload.shared) {
+              if (!listObj.shared_user_ids.includes(targetUid)) listObj.shared_user_ids.push(targetUid);
+            } else {
+              listObj.shared_user_ids = listObj.shared_user_ids.filter((id) => id !== targetUid);
+            }
+          }
+          return {};
+        }
+
+        if (lowerAct === "leave_store" || lowerAct === "leave_list") {
+          if (Array.isArray(listObj.shared_user_ids) && user?.id) {
+            listObj.shared_user_ids = listObj.shared_user_ids.filter((id) => id !== user.id);
+          }
+          return {};
+        }
+
+        // Aisle management actions
+        if (lowerAct === "add_aisle") {
+          listObj.visible_aisles = Array.isArray(listObj.visible_aisles) ? listObj.visible_aisles : [];
+          const newAisle = {
+            id: String(payload.aisle_id || payload.id || `aisle_${nowTs.toString(36)}`),
+            name: String(payload.name || "Custom Aisle").trim() || "Custom Aisle",
+            is_default: false,
+          };
+          const uncatIdx = listObj.visible_aisles.findIndex((a) => a && a.id === "uncategorized");
+          if (uncatIdx >= 0) {
+            listObj.visible_aisles.splice(uncatIdx, 0, newAisle);
+          } else {
+            listObj.visible_aisles.push(newAisle);
+          }
+          return {};
+        }
+        if (lowerAct === "rename_aisle") {
+          const aid = String(payload.aisle_id || payload.id || "");
+          const target = [...(listObj.visible_aisles || []), ...(listObj.hidden_aisles || [])].find(
+            (a) => a && a.id === aid
+          );
+          if (target && payload.name) target.name = String(payload.name).trim() || target.name;
+          return {};
+        }
+        if (lowerAct === "reorder_aisles" && Array.isArray(payload.order) && Array.isArray(listObj.visible_aisles)) {
+          const byId = new Map(listObj.visible_aisles.map((a) => [a.id, a]));
+          const reordered = [];
+          for (const aid of payload.order) {
+            if (byId.has(aid)) {
+              reordered.push(byId.get(aid));
+              byId.delete(aid);
+            }
+          }
+          for (const rest of byId.values()) reordered.push(rest);
+          listObj.visible_aisles = reordered;
+          return {};
+        }
+        if (lowerAct === "hide_aisle" && Array.isArray(listObj.visible_aisles)) {
+          const aid = String(payload.aisle_id || "");
+          const idx = listObj.visible_aisles.findIndex((a) => a && a.id === aid);
+          if (idx >= 0) {
+            const [aisle] = listObj.visible_aisles.splice(idx, 1);
+            listObj.hidden_aisles = Array.isArray(listObj.hidden_aisles) ? listObj.hidden_aisles : [];
+            listObj.hidden_aisles.push(aisle);
+            for (const it of listObj.items) {
+              if (it.aisle_id === aid) it.aisle_id = "uncategorized";
+            }
+          }
+          return {};
+        }
+        if (lowerAct === "restore_aisle" && Array.isArray(listObj.hidden_aisles)) {
+          const aid = String(payload.aisle_id || "");
+          const idx = listObj.hidden_aisles.findIndex((a) => a && a.id === aid);
+          if (idx >= 0) {
+            const [aisle] = listObj.hidden_aisles.splice(idx, 1);
+            listObj.visible_aisles = Array.isArray(listObj.visible_aisles) ? listObj.visible_aisles : [];
+            const uncatIdx = listObj.visible_aisles.findIndex((a) => a && a.id === "uncategorized");
+            if (uncatIdx >= 0) listObj.visible_aisles.splice(uncatIdx, 0, aisle);
+            else listObj.visible_aisles.push(aisle);
+          }
+          return {};
+        }
+        if (lowerAct === "delete_aisle" && Array.isArray(listObj.hidden_aisles)) {
+          const aid = String(payload.aisle_id || "");
+          listObj.hidden_aisles = listObj.hidden_aisles.filter((a) => a && a.id !== aid);
+          for (const it of listObj.items) {
+            if (it.aisle_id === aid) it.aisle_id = "uncategorized";
+          }
+          return {};
+        }
+
+        // Checkout & Undo
+        if (lowerAct.includes("checkout") && !lowerAct.includes("undo")) {
+          const requestedIds = Array.isArray(payload.item_ids) ? new Set(payload.item_ids) : null;
+          const checked = listObj.items.filter((it) =>
+            requestedIds ? requestedIds.has(it.id) : Boolean(it.checked || it.completed)
+          );
+          const checkoutId = String(payload.checkout_id || `chk_${nowTs.toString(36)}`);
+          const purchasedAt = Number(payload.purchased_at) || nowTs;
+          this._lastCheckoutBackup = { listId: listObj.id, checkoutId, items: deepClone(checked) };
+          const checkedSet = new Set(checked.map((it) => it.id));
+          listObj.items = listObj.items.filter((it) => !checkedSet.has(it.id));
+
+          for (const it of checked) {
+            const hist = this._upsertHistoryEntry(listObj, it, purchasedAt);
+            if (hist) {
+              hist.purchases = Array.isArray(hist.purchases) ? hist.purchases : [];
+              hist.purchases.push({
+                checkout_id: checkoutId,
+                ts: purchasedAt,
+                store_id: listObj.id,
+                store_name: listObj.name,
+                quantity: String(it.quantity || "1"),
+                user_id: user?.id || USERS.admin.id,
+                user_name: user?.name || USERS.admin.name,
+              });
+              hist.last_purchased = purchasedAt;
+            }
+          }
+          return { checkout_id: checkoutId, checked_out_count: checked.length };
+        }
+
+        if (lowerAct.includes("undo")) {
+          const restoreItems = Array.isArray(payload.items)
+            ? deepClone(payload.items)
+            : this._lastCheckoutBackup?.listId === listObj.id
+              ? deepClone(this._lastCheckoutBackup.items || [])
+              : [];
+          const existingIds = new Set(listObj.items.map((it) => it.id));
+          for (const it of restoreItems) {
+            if (it && !existingIds.has(it.id)) {
+              listObj.items.push(it);
+            }
+          }
+          const undoChkId = String(payload.checkout_id || this._lastCheckoutBackup?.checkoutId || "").trim();
+          if (undoChkId && Array.isArray(this.state.history)) {
+            for (const hist of this.state.history) {
+              if (!Array.isArray(hist?.purchases)) continue;
+              const nextP = hist.purchases.filter((p) => p && p.checkout_id !== undoChkId);
+              if (nextP.length !== hist.purchases.length) {
+                hist.purchases = nextP;
+                hist.last_purchased = nextP.length > 0 ? nextP[nextP.length - 1].ts : null;
+              }
+            }
+          }
+          this._lastCheckoutBackup = null;
+          return {};
+        }
+
+        // Item actions
+        const itemId = payload.item_id || payload.itemId || payload.id;
+        if ((lowerAct.includes("delete") || lowerAct.includes("remove")) && itemId) {
+          listObj.items = listObj.items.filter((it) => it.id !== itemId);
+          return {};
+        }
+        if ((lowerAct.includes("toggle") || lowerAct.includes("check")) && itemId) {
+          const item = listObj.items.find((it) => it.id === itemId);
+          if (item) {
+            const next = payload.checked !== undefined ? Boolean(payload.checked) : !item.checked;
+            item.checked = next;
+            item.completed = next;
+          }
+          return {};
+        }
+        if (lowerAct === "add_item" || ((lowerAct.includes("add") || lowerAct.includes("create") || lowerAct.includes("upsert")) && !lowerAct.includes("list") && !lowerAct.includes("store"))) {
+          const itemName = String(payload.name || payload.item || payload.title || payload.text || "New Item").trim();
+          const nameKey = itemName.toLowerCase().replace(/\s+/g, " ");
+          const existing =
+            (itemId && listObj.items.find((it) => it.id === itemId)) ||
+            listObj.items.find((it) => String(it.name || "").trim().toLowerCase().replace(/\s+/g, " ") === nameKey);
+          if (existing) {
+            existing.checked = false;
+            existing.completed = false;
+            if (payload.quantity !== undefined) existing.quantity = String(payload.quantity);
+            if (payload.description !== undefined) existing.description = String(payload.description);
+            if (payload.aisle_id || payload.aisle) existing.aisle_id = String(payload.aisle_id || payload.aisle);
+            if (payload.image !== undefined) existing.image = payload.image ? deepClone(payload.image) : null;
+            this._upsertHistoryEntry(listObj, existing, nowTs);
+          } else {
+            const newItem = {
+              id: String(itemId || `item_${nowTs.toString(36)}`),
+              name: itemName,
+              description: String(payload.description || ""),
+              quantity: String(payload.quantity ?? "1").trim() || "1",
+              aisle_id: String(payload.aisle_id || payload.aisle || payload.dictionary_aisle_id || "uncategorized"),
+              image: payload.image ? deepClone(payload.image) : null,
+              checked: false,
+            };
+            listObj.items.push(newItem);
+            this._upsertHistoryEntry(listObj, newItem, nowTs);
+          }
+          return {};
+        }
+        if (itemId) {
+          const item = listObj.items.find((it) => it.id === itemId);
+          if (item) {
+            if (payload.name !== undefined) item.name = String(payload.name).trim() || item.name;
+            if (payload.description !== undefined) item.description = String(payload.description);
+            if (payload.quantity !== undefined) item.quantity = String(payload.quantity);
+            if (payload.aisle_id !== undefined) item.aisle_id = String(payload.aisle_id);
+            if (payload.image !== undefined) item.image = payload.image ? deepClone(payload.image) : null;
+            if (payload.checked !== undefined) item.checked = Boolean(payload.checked);
+            this._upsertHistoryEntry(listObj, item, nowTs);
+            return {};
+          }
+        }
+      }
+    }
+
+    // 4. Generic fallback for any other custom integration collection
+    const colKey = this._findPrimaryCollectionKey(payload);
+    const col = this.state[colKey];
+    const recId = String(payload.id || payload.item_id || payload.record_id || `id_${nowTs.toString(36)}`);
+
+    if (Array.isArray(col)) {
+      const idx = col.findIndex((entry) => entry && entry.id === recId);
+      if (lowerAct.includes("delete") || lowerAct.includes("remove")) {
+        if (idx >= 0) col.splice(idx, 1);
+      } else if (lowerAct.includes("toggle") && idx >= 0) {
+        col[idx].checked = !col[idx].checked;
+        col[idx].enabled = !col[idx].enabled;
+      } else if (idx >= 0) {
+        Object.assign(col[idx], deepClone(payload));
+      } else {
+        col.push({ id: recId, owner_id: user?.id, ...deepClone(payload) });
+      }
+    } else if (col && typeof col === "object") {
+      if (lowerAct.includes("delete") || lowerAct.includes("remove")) {
+        delete col[recId];
+      } else if (lowerAct.includes("toggle") && col[recId]) {
+        col[recId].checked = !col[recId].checked;
+      } else {
+        col[recId] = { ...(col[recId] || {}), id: recId, ...deepClone(payload) };
+      }
+    }
+    return {};
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 4. Main Sandbox Controller                                                 */
+/* -------------------------------------------------------------------------- */
+
+async function loadJsonConfig() {
+  const resp = await fetch("./sandbox-config.json", { cache: "no-store" });
+  if (!resp.ok) {
+    throw new Error(`Failed loading ./sandbox-config.json (HTTP ${resp.status})`);
+  }
+  return await resp.json();
+}
+
+function prioritizeCandidatesForLocation(candidates) {
+  const inRepoDocsDir = /\/docs\/(?:index\.html)?$/i.test(window.location.pathname || "");
+  return [...candidates].sort((a, b) => {
+    const aParent = String(a).startsWith("../");
+    const bParent = String(b).startsWith("../");
+    if (aParent === bParent) return 0;
+    return inRepoDocsDir ? (aParent ? -1 : 1) : (aParent ? 1 : -1);
+  });
+}
+
+async function importFirstAvailable(candidates) {
+  let lastErr = null;
+  for (const url of prioritizeCandidatesForLocation(candidates)) {
+    try {
+      await import(url);
+      return url;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`Unable to import module from candidates: ${candidates.join(", ")}`);
+}
+
+const HC_LEVEL_TITLES = [
+  "Humble Hearth",
+  "Steady Sanctum",
+  "Clockwork Keep",
+  "Gilded Bastion",
+  "Citadel of Order",
+  "Sovereign Estate",
+];
+
+const HC_LLM_QUEST_POOL = [
+  {
+    id: "llm_midnight_fridge_truce",
+    source: "llm",
+    title: "Midnight Fridge Truce",
+    flavor: "Keep the Kitchen Fridge closed between 23:00 and 06:00 for 2 consecutive nights.",
+    xp: 200,
+    rarity: "rare",
+    progress: { current: 1, target: 2 },
+  },
+  {
+    id: "llm_laundry_sprint",
+    source: "llm",
+    title: "Spin Cycle Sovereign",
+    flavor: "Complete 2 Laundry Washer cycles without leaving wet clothes idle past 30 minutes.",
+    xp: 180,
+    rarity: "uncommon",
+    progress: { current: 1, target: 2 },
+  },
+  {
+    id: "llm_thermal_diplomat",
+    source: "llm",
+    title: "Thermal Diplomat",
+    flavor: "Hold Main Thermostat within 1°C of target comfort band for 6 straight hours.",
+    xp: 220,
+    rarity: "rare",
+    progress: { current: 3, target: 6 },
+  },
+  {
+    id: "llm_curfew_warden",
+    source: "llm",
+    title: "Curfew Warden",
+    flavor: "Lock every exterior entry before 22:30 three evenings in a row.",
+    xp: 250,
+    rarity: "epic",
+    progress: { current: 2, target: 3 },
+  },
+];
+
+const HC_BANTER_POOL = [
+  {
+    sender_type: "appliance",
+    sender_entity: "sensor.kitchen_fridge_door",
+    sender_name: "Kitchen Fridge",
+    avatar: "mdi:fridge-outline",
+    accent_color: "#38bdf8",
+    message: "That's the fourth inspection in twenty minutes. The leftovers have not evolved.",
+    is_roast: false,
+  },
+  {
+    sender_type: "appliance",
+    sender_entity: "climate.main_thermostat",
+    sender_name: "Main Thermostat",
+    avatar: "mdi:thermostat",
+    accent_color: "#fb923c",
+    message: "Someone nudged me up two degrees and immediately opened the patio door. Bold strategy.",
+    is_roast: true,
+  },
+  {
+    sender_type: "appliance",
+    sender_entity: "sensor.washer_state",
+    sender_name: "Laundry Washer",
+    avatar: "mdi:washing-machine",
+    accent_color: "#a78bfa",
+    message: "Spin cycle victorious! Towels await liberation before they unionize.",
+    is_roast: false,
+  },
+  {
+    sender_type: "chronicle",
+    sender_entity: null,
+    sender_name: "Victorian Butler",
+    avatar: "mdi:book-open-page-variant-outline",
+    accent_color: "",
+    message: "Might I observe that the Front Door has seen brisker traffic than Paddington Station?",
+    is_roast: true,
+  },
+];
+
+const HC_ALMANAC_POOL = [
+  {
+    year: 2025,
+    highlights: {
+      door_opens: 14,
+      fridge_opens: 9,
+      peak_power_w: 3420,
+      notable_event: "Unlocked 'Bastion Under Lock' (+150 XP)",
+    },
+  },
+  {
+    year: 2024,
+    highlights: {
+      door_opens: 19,
+      climate_changes: 2,
+      notable_event: "12-day 'Morning Spark' streak peak",
+    },
+  },
+];
+
+class HomeChronicleMockBackend {
+  constructor(cfg, pushLog) {
+    this.cfg = cfg;
+    this.pushLog = pushLog;
+    this.subscribers = new Set();
+    this.chatSubscribers = new Set();
+    this._questCursor = 0;
+    this._banterCursor = 0;
+    this._almanacCursor = 0;
+    this._msgSeq = 100;
+    this.reset();
+  }
+
+  _buildInitialState() {
+    return {
+      revision: 1,
+      global_settings: {
+        admin_lock: true,
+        admin_control_only: false,
+      },
+      card_settings: {},
+      house: {
+        name: "Sandbox Home",
+        operating_mode: "full",
+        narrator_persona: "victorian_butler",
+        xp: 320,
+        level: 2,
+        xp_to_next_level: 180,
+        title: "Steady Sanctum",
+      },
+      budget: {
+        daily_cap: 20,
+        llm_calls_used: 4,
+        remaining: 16,
+        in_priority_reserve: false,
+        quiet_hours_active: false,
+      },
+      streaks: {
+        secure_threshold: {
+          id: "secure_threshold",
+          title: "Sealed Thresholds",
+          description: "No exterior door or garage left open longer than 15 minutes.",
+          type: "avoidance",
+          current: 5,
+          best: 9,
+          violated_today: false,
+        },
+        steady_hearth: {
+          id: "steady_hearth",
+          title: "Steady Hearth",
+          description: "Climate stayed within comfort band without rapid overrides.",
+          type: "avoidance",
+          current: 3,
+          best: 6,
+          violated_today: false,
+        },
+        night_watch: {
+          id: "night_watch",
+          title: "Night Watch Lockup",
+          description: "All smart locks secured before quiet hours.",
+          type: "habit",
+          current: 4,
+          best: 7,
+          completed_today: true,
+        },
+        morning_ritual: {
+          id: "morning_ritual",
+          title: "Morning Spark",
+          description: "Morning household activity recorded between 05:30 and 10:30.",
+          type: "habit",
+          current: 6,
+          best: 8,
+          completed_today: true,
+        },
+      },
+      quests: {
+        active: [
+          {
+            id: "core_portal_patrol",
+            source: "core",
+            title: "Portal Patrol",
+            flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
+            xp: 100,
+            rarity: "common",
+            progress: { current: 1, target: 3 },
+          },
+          {
+            id: "core_bastion_lock",
+            source: "core",
+            title: "Bastion Under Lock",
+            flavor: "Keep a smart lock secured continuously for 60 minutes.",
+            xp: 150,
+            rarity: "uncommon",
+            progress: { current: 0, target: 1 },
+          },
+          deepClone(HC_LLM_QUEST_POOL[0]),
+        ],
+        unlocked: [
+          {
+            id: "core_dawn_chronicle",
+            title: "Dawn Awakens",
+            rarity: "common",
+            xp: 120,
+            unlocked_at: "Today · 07:45",
+            flavor_text:
+              "First morning stirrings recorded across the threshold (+120 XP).",
+          },
+          {
+            id: "core_three_night_watch",
+            title: "Three-Night Watch",
+            rarity: "epic",
+            xp: 250,
+            unlocked_at: "Yesterday · 22:15",
+            flavor_text:
+              "Household maintained Night Watch Lockup for 3 consecutive evenings (+250 XP).",
+          },
+        ],
+      },
+      group_chat: [
+        {
+          id: "msg_fridge_01",
+          sender_type: "appliance",
+          sender_entity: "sensor.kitchen_fridge_door",
+          sender_name: "Kitchen Fridge",
+          avatar: "mdi:fridge-outline",
+          accent_color: "#38bdf8",
+          message: "Door sealed in 6 seconds flat. Exemplary cold-chain discipline today.",
+          ts: "09:12",
+          is_roast: false,
+          dismissed: false,
+        },
+        {
+          id: "msg_thermo_02",
+          sender_type: "appliance",
+          sender_entity: "climate.main_thermostat",
+          sender_name: "Main Thermostat",
+          avatar: "mdi:thermostat",
+          accent_color: "#fb923c",
+          message: "Someone bumped heating to 24°C while wearing a T-shirt in December. Noted.",
+          ts: "10:28",
+          is_roast: true,
+          dismissed: false,
+        },
+        {
+          id: "msg_narrator_03",
+          sender_type: "chronicle",
+          sender_entity: null,
+          sender_name: "Victorian Butler",
+          avatar: "mdi:book-open-page-variant-outline",
+          accent_color: "",
+          message: "Good day, household. Four streaks stand unbroken and the ledger is gleaming.",
+          ts: "11:05",
+          is_roast: false,
+          dismissed: false,
+        },
+      ],
+      almanac_today: [deepClone(HC_ALMANAC_POOL[0])],
+      weekly_recap: null,
+    };
+  }
+
+  reset() {
+    this._questCursor = 1;
+    this._banterCursor = 0;
+    this._almanacCursor = 1;
+    this.state = this._buildInitialState();
+    this._notifySubscribers();
+  }
+
+  _awardXp(amount) {
+    const house = this.state.house;
+    house.xp += Number(amount) || 0;
+    const threshold = house.level * 250;
+    while (house.xp >= house.level * 250) {
+      house.level += 1;
+    }
+    const nextCap = house.level * 250;
+    house.xp_to_next_level = Math.max(0, nextCap - house.xp);
+    house.title = HC_LEVEL_TITLES[Math.min(house.level - 1, HC_LEVEL_TITLES.length - 1)];
+    if (threshold !== nextCap) {
+      this.pushLog("Level Up", `House reached Lv. ${house.level} (${house.title})!`);
+    }
+  }
+
+  getStateForUser(_user, includeRoasts = true) {
+    const snap = deepClone(this.state);
+    if (!includeRoasts) {
+      snap.group_chat = snap.group_chat.filter((m) => !m.is_roast);
+    }
+    return snap;
+  }
+
+  subscribe(getActiveUser, callback) {
+    const entry = { getActiveUser, callback };
+    this.subscribers.add(entry);
+    try {
+      callback(this.getStateForUser(getActiveUser(), true));
+    } catch (_) {}
+    return () => {
+      this.subscribers.delete(entry);
+    };
+  }
+
+  subscribeChat(getActiveUser, callback, includeRoasts = true) {
+    const entry = { getActiveUser, callback, includeRoasts };
+    this.chatSubscribers.add(entry);
+    try {
+      const snap = this.getStateForUser(getActiveUser(), includeRoasts);
+      callback({ revision: snap.revision, messages: snap.group_chat });
+    } catch (_) {}
+    return () => {
+      this.chatSubscribers.delete(entry);
+    };
+  }
+
+  _notifySubscribers() {
+    for (const sub of this.subscribers) {
+      try {
+        sub.callback(this.getStateForUser(sub.getActiveUser(), true));
+      } catch (_) {}
+    }
+    for (const sub of this.chatSubscribers) {
+      try {
+        const snap = this.getStateForUser(sub.getActiveUser(), sub.includeRoasts);
+        sub.callback({ revision: snap.revision, messages: snap.group_chat });
+      } catch (_) {}
+    }
+  }
+
+  _bumpAndNotify() {
+    this.state.revision += 1;
+    this._notifySubscribers();
+  }
+
+  setMode(mode) {
+    const clean = mode === "lite" ? "lite" : "full";
+    this.state.house.operating_mode = clean;
+    if (clean === "lite") {
+      this.state.house.narrator_persona = "home_narrator";
+      this.state.budget.remaining = 0;
+    } else {
+      if (this.state.house.narrator_persona === "home_narrator") {
+        this.state.house.narrator_persona = "victorian_butler";
+      }
+      this.state.budget.remaining = Math.max(
+        0,
+        this.state.budget.daily_cap - this.state.budget.llm_calls_used
+      );
+    }
+    this.pushLog("Simulator", `Operating mode -> ${clean}`);
+    this._bumpAndNotify();
+  }
+
+  setPersona(persona) {
+    this.state.house.narrator_persona = persona;
+    if (persona !== "home_narrator" && persona !== "off") {
+      this.state.house.operating_mode = "full";
+      this.state.budget.remaining = Math.max(
+        0,
+        this.state.budget.daily_cap - this.state.budget.llm_calls_used
+      );
+    }
+    this.pushLog("Simulator", `Narrator persona -> ${persona}`);
+    this._bumpAndNotify();
+  }
+
+  simulateDoorEvent() {
+    const active = this.state.quests.active;
+    let quest = active.find((q) => q.id === "core_portal_patrol");
+    if (!quest) {
+      quest = {
+        id: "core_portal_patrol",
+        source: "core",
+        title: "Portal Patrol",
+        flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
+        xp: 100,
+        rarity: "common",
+        progress: { current: 0, target: 3 },
+      };
+      active.unshift(quest);
+    }
+    quest.progress.current += 1;
+    if (quest.progress.current >= quest.progress.target) {
+      this.state.quests.active = active.filter((q) => q.id !== "core_portal_patrol");
+      this._awardXp(quest.xp);
+      this.state.quests.unlocked.unshift({
+        id: `unlock_portal_${Date.now()}`,
+        title: "Portal Patrol",
+        rarity: "common",
+        xp: quest.xp,
+        unlocked_at: `Today · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        flavor_text: "Front Door opened & closed 3 times cleanly without lingering ajar (+100 XP).",
+      });
+      this.pushLog("Quest Unlocked", "Portal Patrol completed (+100 XP)");
+    } else {
+      this.pushLog("Sensor Event", `Front Door -> Portal Patrol (${quest.progress.current}/${quest.progress.target})`);
+    }
+    this._bumpAndNotify();
+  }
+
+  simulateMorningHabit() {
+    const s = this.state.streaks.morning_ritual;
+    s.current += 1;
+    s.best = Math.max(s.best, s.current);
+    s.completed_today = true;
+    this._awardXp(40);
+    this.pushLog("Streak +1", `Morning Spark -> ${s.current}d streak (+40 XP)`);
+    this._bumpAndNotify();
+  }
+
+  simulateApplianceBanter(forceRoast = false) {
+    const pool = forceRoast
+      ? HC_BANTER_POOL.filter((m) => m.is_roast)
+      : HC_BANTER_POOL;
+    const tpl = pool[this._banterCursor % pool.length];
+    this._banterCursor += 1;
+    this._msgSeq += 1;
+    this.state.group_chat.unshift({
+      id: `msg_sim_${this._msgSeq}`,
+      ...deepClone(tpl),
+      ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      dismissed: false,
+    });
+    if (this.state.group_chat.length > 50) this.state.group_chat.pop();
+    this.pushLog("Group Chat", `${tpl.sender_name}${tpl.is_roast ? " (roast)" : ""}`);
+    this._bumpAndNotify();
+  }
+
+  simulateAlmanacEcho() {
+    const tpl = HC_ALMANAC_POOL[this._almanacCursor % HC_ALMANAC_POOL.length];
+    const year = Math.max(2020, 2026 - (this._almanacCursor + 1));
+    this._almanacCursor += 1;
+    this.state.almanac_today.unshift({
+      ...deepClone(tpl),
+      year,
+    });
+    this.pushLog("Almanac", `Added ${year} echo: ${tpl.highlights?.notable_event || "snapshot"}`);
+    this._bumpAndNotify();
+  }
+
+  mutate(user, action, payload = {}, _opId = null) {
+    const isAdmin = Boolean(user?.is_admin);
+    if (action === "update_global_settings") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      if ("admin_lock" in payload) {
+        this.state.global_settings.admin_lock = Boolean(payload.admin_lock);
+      }
+      if ("admin_control_only" in payload) {
+        this.state.global_settings.admin_control_only = Boolean(payload.admin_control_only);
+      }
+    } else if (action === "update_card_settings") {
+      if (this.state.global_settings.admin_lock && !isAdmin) {
+        throw new Error("Unauthorized: Card settings are locked by Admin");
+      }
+      const cid = String(payload.card_id || "default");
+      this.state.card_settings[cid] = deepClone(payload.settings || payload);
+    } else if (action === "reroll_quests") {
+      if (this.state.house.operating_mode !== "full") {
+        throw new Error("Quest reroll requires Full Mode (Assist / LLM).");
+      }
+      if (this.state.budget.remaining <= 0) {
+        throw new Error("Daily LLM budget reached; resets at midnight.");
+      }
+      this.state.budget.llm_calls_used += 1;
+      this.state.budget.remaining = Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used);
+      this.state.budget.in_priority_reserve =
+        this.state.budget.remaining <= Math.ceil(this.state.budget.daily_cap * 0.2);
+      const nextQuest = deepClone(HC_LLM_QUEST_POOL[this._questCursor % HC_LLM_QUEST_POOL.length]);
+      this._questCursor += 1;
+      this.state.quests.active = this.state.quests.active.filter((q) => q.source !== "llm");
+      this.state.quests.active.push(nextQuest);
+      this.pushLog("LLM Reroll", `Dealt '${nextQuest.title}' (${this.state.budget.remaining} credits left)`);
+    } else if (action === "trigger_weekly_recap") {
+      const topStreak = Object.values(this.state.streaks).sort((a, b) => b.current - a.current)[0];
+      this.state.weekly_recap = {
+        generated_at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        headline: `Weekly Chronicle — Lv. ${this.state.house.level} ${this.state.house.title}`,
+        summary: `Household holds ${this.state.house.xp} XP, ${this.state.quests.unlocked.length} unlocked achievements, and a ${topStreak?.current || 0}-day '${topStreak?.title || "Morning Spark"}' streak.`,
+      };
+      this.pushLog("Weekly Recap", this.state.weekly_recap.headline);
+    } else if (action === "dismiss_quest") {
+      const qid = String(payload.quest_id || payload.id || "");
+      const target = this.state.quests.active.find((q) => q.id === qid);
+      if (target && target.source === "core" && !isAdmin) {
+        throw new Error("Core domain quests cannot be dismissed.");
+      }
+      this.state.quests.active = this.state.quests.active.filter((q) => q.id !== qid);
+    } else if (action === "dismiss_chat_message") {
+      const mid = String(payload.message_id || payload.id || "");
+      for (const msg of this.state.group_chat) {
+        if (msg.id === mid) msg.dismissed = true;
+      }
+    }
+
+    this._bumpAndNotify();
+    return {
+      state: this.getStateForUser(user, true),
+      meta: { revision: this.state.revision, action },
+    };
+  }
+
+  uploadImageFromFormData() {
+    return { filename: "unused.png", url: "" };
+  }
+
+  resolveSignedMediaUrl(url) {
+    return url;
+  }
+}
+
+async function bootstrapSandbox() {
+  const cfg = await loadJsonConfig();
+  const isIntegration = cfg.target_type === "integration";
+  const slug = cfg.slug;
+  const domain = cfg.domain || slug.replace(/-/g, "_");
+
+  const callLog = [];
+  const logListEl = document.getElementById("sbx-log-list");
+  const pushLog = (kind, detail) => {
+    const entry = { ts: new Date().toLocaleTimeString(), kind, detail };
+    callLog.unshift(entry);
+    if (callLog.length > 60) callLog.pop();
+    if (logListEl) {
+      logListEl.innerHTML = callLog
+        .slice(0, 30)
+        .map(
+          (item) =>
+            `<div class="sbx-log-item"><strong>[${escapeSandboxHtml(item.ts)}] ${escapeSandboxHtml(
+              item.kind
+            )}:</strong> ${escapeSandboxHtml(item.detail)}</div>`
+        )
+        .join("");
+    }
+  };
+
+  document.getElementById("sbx-clear-log-btn")?.addEventListener("click", () => {
+    callLog.length = 0;
+    if (logListEl) logListEl.innerHTML = "";
+  });
+
+  window.addEventListener("haptic", (ev) => {
+    pushLog("haptic", String(ev.detail || "light"));
+  });
+
+  // Update header metadata
+  document.title = `${cfg.card_title} — Interactive Home Assistant Sandbox`;
+  const titleEl = document.getElementById("sbx-title");
+  if (titleEl) titleEl.textContent = cfg.card_title;
+  const verEl = document.getElementById("sbx-version-pill");
+  if (verEl) verEl.textContent = `v${cfg.version}`;
+  const modePill = document.getElementById("sbx-mode-pill");
+  if (modePill) {
+    modePill.dataset.kind = cfg.target_type;
+    modePill.textContent = isIntegration ? `Integration (${domain})` : "Standalone Card";
+  }
+  const repoLink = document.getElementById("sbx-repo-link");
+  if (repoLink && cfg.repo_url) {
+    repoLink.href = cfg.repo_url;
+  }
+
+  if (isIntegration) {
+    const iconBox = document.getElementById("sbx-brand-icon");
+    if (iconBox) {
+      const inRepoDocsDir = /\/docs\/(?:index\.html)?$/i.test(window.location.pathname || "");
+      const primaryIcon = inRepoDocsDir
+        ? `../custom_components/${domain}/brand/icon@2x.png`
+        : "./brand/icon@2x.png";
+      const fallbackIcon = inRepoDocsDir
+        ? "./brand/icon@2x.png"
+        : `../custom_components/${domain}/brand/icon@2x.png`;
+      const img = new Image();
+      img.alt = "";
+      img.onload = () => {
+        iconBox.textContent = "";
+        iconBox.appendChild(img);
+      };
+      img.onerror = () => {
+        if (!img.dataset.triedFallback) {
+          img.dataset.triedFallback = "1";
+          img.src = fallbackIcon;
+        }
+      };
+      img.src = primaryIcon;
+    }
+  }
+  const userWrap = document.getElementById("sbx-user-switcher-wrap");
+  if (userWrap) userWrap.hidden = false;
+
+  // Initialize Domain-Tailored Offline Mock Backend for HomeChronicle
+  const pyBackend =
+    isIntegration && domain === "home_chronicle"
+      ? new HomeChronicleMockBackend(cfg, pushLog)
+      : isIntegration
+        ? new FakePythonIntegrationBackend(cfg, pushLog)
+        : null;
+
+  // Intercept window.fetch for `/api/<domain>/image` so direct `fetch()` calls in cards work on GH Pages
+  if (isIntegration && pyBackend) {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const rawUrl = typeof input === "string" ? input : input?.url || "";
+      if (rawUrl.includes(`/api/${domain}/image`)) {
+        const method = String(init?.method || (typeof input === "object" && input?.method) || "GET").toUpperCase();
+        if (method === "POST") {
+          const uploaded = await pyBackend.uploadImageFromFormData(init?.body);
+          return new Response(JSON.stringify(uploaded), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const resolved = pyBackend.resolveSignedMediaUrl(rawUrl);
+        return origFetch(resolved);
+      }
+      return origFetch(input, init);
+    };
+  }
+
+  // State machine & reference-diffed `hass` builder
+  let activeTheme = "dark";
+  let activeUserRole = "admin";
+  let activeLayout = "card";
+  let activeCardTag = slug;
+  let statesMap = buildDefaultFakeStates(cfg.extra_entities || {});
+  let autoFluctuateTimer = null;
+  let cardEl = null;
+  let splitEditorEl = null;
+
+  const getActiveUser = () => USERS[activeUserRole] || USERS.admin;
+
+  const pageBaseDir = new URL("./", window.location.href).href;
+
+  function buildEntityRegistry(states) {
+    const reg = {};
+    for (const entityId of Object.keys(states)) {
+      reg[entityId] = {
+        entity_id: entityId,
+        name: null,
+        icon: states[entityId]?.attributes?.icon || null,
+        area_id: "living_room",
+        device_id: `dev_${entityId.replace(".", "_")}`,
+        platform: domain || "demo",
+      };
+    }
+    return reg;
+  }
+
+  const areasRegistry = {
+    living_room: { area_id: "living_room", name: "Living Room", floor_id: "ground_floor", icon: "mdi:sofa" },
+  };
+  const floorsRegistry = {
+    ground_floor: { floor_id: "ground_floor", name: "Ground Floor", level: 0 },
+  };
+
+  async function handleWsCommand(msg) {
+    const wsType = String(msg?.type || "");
+    const actionSuffix = wsType === `${domain}/mutate` && msg?.action ? ` (${msg.action})` : "";
+    pushLog("WS", `${wsType}${actionSuffix}`);
+
+    if (wsType === "frontend/get_user_data") {
+      const key = `forge_sbx_ud_${getActiveUser().id}_${msg.key || "default"}`;
+      let val = null;
+      try {
+        const raw = window.sessionStorage.getItem(key);
+        val = raw ? JSON.parse(raw) : null;
+      } catch (_) {}
+      return { value: val };
+    }
+
+    if (wsType === "frontend/set_user_data") {
+      const key = `forge_sbx_ud_${getActiveUser().id}_${msg.key || "default"}`;
+      try {
+        if (msg.value === null || msg.value === undefined) {
+          window.sessionStorage.removeItem(key);
+        } else {
+          window.sessionStorage.setItem(key, JSON.stringify(msg.value));
+        }
+      } catch (_) {}
+      return {};
+    }
+
+    if (wsType === "config/area_registry/list") {
+      return Object.values(areasRegistry);
+    }
+    if (wsType === "config/entity_registry/list") {
+      return Object.values(buildEntityRegistry(statesMap));
+    }
+    if (wsType === "lovelace/resources") {
+      return [];
+    }
+    if (wsType === "history/history_during_period" || wsType === "recorder/statistics_during_period") {
+      const ids = msg.entity_ids || msg.statistic_ids || ["sensor.energy_usage"];
+      const out = {};
+      const baseNum = Number(statesMap["sensor.energy_usage"]?.state || 1.8) || 1.8;
+      for (const id of ids) {
+        out[id] = Array.from({ length: 12 }, (_, idx) => {
+          const tsSec = Math.floor((Date.now() - (11 - idx) * 1800 * 1000) / 1000);
+          const v = Number((baseNum + Math.sin(idx * 0.7) * 0.65).toFixed(2));
+          return { s: String(v), lu: tsSec, mean: v, state: v, start: tsSec * 1000 };
+        });
+      }
+      return out;
+    }
+
+    if (isIntegration && pyBackend) {
+      if (wsType === `${domain}/get_state`) {
+        return pyBackend.getStateForUser(getActiveUser(), msg.include_roasts !== false);
+      }
+      if (wsType === `${domain}/chat/dismiss`) {
+        const res = pyBackend.mutate(getActiveUser(), "dismiss_chat_message", { message_id: msg.message_id });
+        renderBackendInspector();
+        renderEntitiesPanel();
+        return res;
+      }
+      if (wsType === `${domain}/household_users`) {
+        return [
+          { id: USERS.admin.id, name: USERS.admin.name, is_admin: true },
+          { id: USERS.member.id, name: USERS.member.name, is_admin: false },
+          { id: USERS.guest.id, name: USERS.guest.name, is_admin: false },
+        ];
+      }
+      if (wsType === `${domain}/mutate`) {
+        try {
+          const res = pyBackend.mutate(getActiveUser(), msg.action, msg.payload || {}, msg.op_id || null);
+          renderBackendInspector();
+          renderEntitiesPanel();
+          pushLog("WS OK", `${msg.action || "mutate"} -> rev ${res?.meta?.revision ?? "?"}`);
+          return res;
+        } catch (err) {
+          pushLog("WS ERROR", `${msg.action || "mutate"}: ${err?.message || err}`);
+          throw err;
+        }
+      }
+      if (wsType.startsWith(`${domain}/`)) {
+        return pyBackend.getStateForUser(getActiveUser());
+      }
+    }
+
+    return {};
+  }
+
+  async function handleServiceCall(svcDomain, service, serviceData = {}, target = {}) {
+    pushLog("Service", `${svcDomain}.${service} ${JSON.stringify(serviceData || {})}`);
+    const rawTargetId =
+      serviceData?.entity_id ||
+      target?.entity_id ||
+      (svcDomain === "light"
+        ? "light.living_room"
+        : svcDomain === "climate"
+          ? "climate.living_room"
+          : svcDomain === "media_player"
+            ? "media_player.lounge_speaker"
+            : "");
+    const targetIds = Array.isArray(rawTargetId) ? rawTargetId : rawTargetId ? [rawTargetId] : [];
+
+    if (svcDomain === "light") {
+      for (const id of targetIds) {
+        const cur = statesMap[id];
+        if (!cur) continue;
+        const nextState =
+          service === "turn_off" ? "off" : service === "toggle" ? (cur.state === "on" ? "off" : "on") : "on";
+        const nextAttrs = { ...cur.attributes };
+        if (serviceData.brightness !== undefined) nextAttrs.brightness = Number(serviceData.brightness);
+        if (serviceData.brightness_pct !== undefined) {
+          nextAttrs.brightness = Math.round((Number(serviceData.brightness_pct) / 100) * 255);
+        }
+        if (Array.isArray(serviceData.rgb_color)) nextAttrs.rgb_color = serviceData.rgb_color;
+        if (Array.isArray(serviceData.hs_color)) nextAttrs.hs_color = serviceData.hs_color;
+        mutateEntityState(id, nextState, nextAttrs);
+      }
+      return {};
+    }
+
+    if (svcDomain === "climate") {
+      for (const id of targetIds) {
+        const cur = statesMap[id];
+        if (!cur) continue;
+        const nextMode = serviceData.hvac_mode || cur.state;
+        const nextAttrs = { ...cur.attributes };
+        if (serviceData.temperature !== undefined) nextAttrs.temperature = Number(serviceData.temperature);
+        if (serviceData.target_temp_low !== undefined) nextAttrs.target_temp_low = Number(serviceData.target_temp_low);
+        if (serviceData.target_temp_high !== undefined) nextAttrs.target_temp_high = Number(serviceData.target_temp_high);
+        mutateEntityState(id, nextMode, nextAttrs);
+      }
+      return {};
+    }
+
+    if (svcDomain === "media_player") {
+      for (const id of targetIds) {
+        const cur = statesMap[id];
+        if (!cur) continue;
+        let nextSt = cur.state;
+        if (service === "media_play") nextSt = "playing";
+        else if (service === "media_pause") nextSt = "paused";
+        else if (service === "media_stop") nextSt = "idle";
+        else if (service === "media_play_pause") nextSt = cur.state === "playing" ? "paused" : "playing";
+        const nextAttrs = { ...cur.attributes };
+        if (serviceData.volume_level !== undefined) nextAttrs.volume_level = Number(serviceData.volume_level);
+        if (serviceData.is_volume_muted !== undefined) nextAttrs.is_volume_muted = Boolean(serviceData.is_volume_muted);
+        mutateEntityState(id, nextSt, nextAttrs);
+      }
+      return {};
+    }
+
+    if (svcDomain === "homeassistant") {
+      for (const id of targetIds) {
+        const cur = statesMap[id];
+        if (!cur) continue;
+        const nextSt =
+          service === "turn_off" ? "off" : service === "turn_on" ? "on" : cur.state === "on" ? "off" : "on";
+        mutateEntityState(id, nextSt, cur.attributes);
+      }
+      return {};
+    }
+
+    if (svcDomain === "weather" && service === "get_forecasts") {
+      const out = {};
+      for (const id of targetIds.length ? targetIds : ["weather.home"]) {
+        out[id] = { forecast: buildForecastEntries(statesMap[id]) };
+      }
+      return { response: out };
+    }
+
+    if (isIntegration && pyBackend && svcDomain === domain) {
+      pyBackend.mutate(getActiveUser(), service, serviceData || {});
+      renderBackendInspector();
+      return {};
+    }
+
+    return {};
+  }
+
+  const connectionShim = {
+    sendMessagePromise: (msg) => handleWsCommand(msg),
+    subscribeMessage: async (callback, subscribeMsg) => {
+      const wsType = String(subscribeMsg?.type || "");
+      pushLog("WS Subscribe", wsType);
+      if (isIntegration && pyBackend && wsType === `${domain}/subscribe`) {
+        return pyBackend.subscribe(getActiveUser, callback);
+      }
+      if (isIntegration && pyBackend && wsType === `${domain}/chat/subscribe` && typeof pyBackend.subscribeChat === "function") {
+        return pyBackend.subscribeChat(getActiveUser, callback, subscribeMsg?.include_roasts !== false);
+      }
+      if (wsType === "weather/subscribe_forecast") {
+        const entId = subscribeMsg.entity_id || "weather.home";
+        callback({ type: subscribeMsg.forecast_type || "daily", forecast: buildForecastEntries(statesMap[entId]) });
+        return () => {};
+      }
+      return () => {};
+    },
+    subscribeEvents: async (_cb, eventType) => {
+      pushLog("Event Subscribe", eventType || "*");
+      return () => {};
+    },
+  };
+
+  function createHassSnapshot() {
+    const darkMode = activeTheme === "dark";
+    const devicesRegistry = {};
+    for (const entityId of Object.keys(statesMap)) {
+      const devId = `dev_${entityId.replace(".", "_")}`;
+      devicesRegistry[devId] = {
+        id: devId,
+        name: statesMap[entityId]?.attributes?.friendly_name || entityId,
+        area_id: "living_room",
+      };
+    }
+
+    return {
+      states: statesMap,
+      entities: buildEntityRegistry(statesMap),
+      devices: devicesRegistry,
+      areas: areasRegistry,
+      floors: floorsRegistry,
+      services: cfg.services || {},
+      config: {
+        latitude: 37.7749,
+        longitude: -122.4194,
+        elevation: 12,
+        unit_system: {
+          length: "km",
+          mass: "kg",
+          pressure: "hPa",
+          temperature: "°C",
+          volume: "L",
+          wind_speed: "km/h",
+        },
+        location_name: "Sandbox Home",
+        time_zone: "UTC",
+        components: ["frontend", "lovelace", "sun", "weather", "light", "climate", "media_player", ...(isIntegration ? [domain] : [])],
+        version: "2026.12.0",
+        state: "RUNNING",
+      },
+      user: getActiveUser(),
+      themes: {
+        default_theme: "default",
+        default_dark_theme: null,
+        themes: {},
+        darkMode,
+        theme: "default",
+      },
+      selectedTheme: { theme: "default", dark: darkMode },
+      language: "en",
+      selectedLanguage: "en",
+      locale: {
+        language: "en",
+        number_format: "language",
+        time_format: "24",
+        date_format: "language",
+        time_zone: "local",
+        first_weekday: "monday",
+      },
+      panels: {},
+      connected: true,
+      connection: connectionShim,
+      auth: {
+        data: {
+          hassUrl: pageBaseDir,
+          access_token: "sandbox_static_token",
+        },
+      },
+      hassUrl(path = "") {
+        const clean = String(path || "");
+        if (/^(?:https?:|data:|blob:)/i.test(clean)) return clean;
+        return new URL(clean.replace(/^\/+/, ""), pageBaseDir).href;
+      },
+      callService: handleServiceCall,
+      callWS: handleWsCommand,
+      callApi: async (method, apiPath, parameters) => {
+        pushLog(`API ${method}`, apiPath);
+        if (isIntegration && pyBackend && String(apiPath).includes(`${domain}/image`)) {
+          if (String(method).toUpperCase() === "POST") {
+            return pyBackend.uploadImageFromFormData(parameters);
+          }
+        }
+        return {};
+      },
+      fetchWithAuth: (path, init) => window.fetch(path, init),
+      localize(key) {
+        const tail = String(key || "").split(".").pop() || "";
+        return tail.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      },
+      loadBackendTranslation: async () => (key) => key,
+      formatEntityState(stateObj, overrideState) {
+        if (!stateObj) return "Unavailable";
+        const raw = overrideState !== undefined ? overrideState : stateObj.state;
+        const unit = stateObj.attributes?.unit_of_measurement;
+        if (unit !== undefined && unit !== "" && !Number.isNaN(Number(raw))) {
+          return `${raw} ${unit}`;
+        }
+        const s = String(raw ?? "");
+        return s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unavailable";
+      },
+      formatEntityAttributeValue(stateObj, attr, overrideVal) {
+        if (!stateObj) return "";
+        const val = overrideVal !== undefined ? overrideVal : stateObj.attributes?.[attr];
+        if (val === undefined || val === null) return "";
+        if (attr.includes("temperature")) {
+          return `${val} ${stateObj.attributes?.temperature_unit || stateObj.attributes?.unit_of_measurement || "°C"}`;
+        }
+        return String(val);
+      },
+      formatEntityAttributeName(_stateObj, attr) {
+        return String(attr || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      },
+      formatEntityStateToParts(stateObj, overrideState) {
+        const raw = overrideState !== undefined ? overrideState : stateObj?.state ?? "";
+        const unit = stateObj?.attributes?.unit_of_measurement;
+        const parts = [{ type: "value", value: String(raw) }];
+        if (unit) {
+          parts.push({ type: "literal", value: " " }, { type: "unit", value: String(unit) });
+        }
+        return parts;
+      },
+      formatEntityAttributeValueToParts(stateObj, attr, overrideVal) {
+        const val = overrideVal !== undefined ? overrideVal : stateObj?.attributes?.[attr] ?? "";
+        return [{ type: "value", value: String(val) }];
+      },
+      formatEntityName(stateObj, nameSpec, options) {
+        if (typeof nameSpec === "string") return nameSpec;
+        const friendly = stateObj?.attributes?.friendly_name || stateObj?.entity_id || "";
+        if (!nameSpec) return friendly;
+        const items = Array.isArray(nameSpec) ? nameSpec : [nameSpec];
+        const sep = options?.separator ?? " ";
+        const resolved = items
+          .map((item) => {
+            if (!item || typeof item !== "object") return "";
+            if (item.type === "text") return item.text || "";
+            if (item.type === "area") return "Living Room";
+            if (item.type === "floor") return "Ground Floor";
+            return friendly;
+          })
+          .filter(Boolean);
+        return resolved.join(sep) || friendly;
+      },
+    };
+  }
+
+  let currentHass = createHassSnapshot();
+
+  function pushHassToMountedElements() {
+    currentHass = createHassSnapshot();
+    if (cardEl) {
+      cardEl.hass = currentHass;
+    }
+    if (splitEditorEl) {
+      splitEditorEl.hass = currentHass;
+    }
+    if (window.__FORGE_SANDBOX__) {
+      window.__FORGE_SANDBOX__.hass = currentHass;
+    }
+  }
+
+  function mutateEntityState(entityId, nextState, nextAttributes = null) {
+    const prev = statesMap[entityId];
+    if (!prev) return;
+    const ts = nowIso();
+    const updatedObj = {
+      ...prev,
+      state: String(nextState),
+      attributes: nextAttributes ? { ...nextAttributes } : { ...prev.attributes },
+      last_changed: String(nextState) !== prev.state ? ts : prev.last_changed,
+      last_updated: ts,
+    };
+    // Reference-diff safe copy: unchanged entities keep their exact object identity!
+    statesMap = {
+      ...statesMap,
+      [entityId]: updatedObj,
+    };
+
+    if (entityId === "weather.home" && statesMap["sun.sun"]) {
+      const isNight = String(nextState) === "clear-night";
+      statesMap = {
+        ...statesMap,
+        "sun.sun": {
+          ...statesMap["sun.sun"],
+          state: isNight ? "below_horizon" : "above_horizon",
+          attributes: {
+            ...statesMap["sun.sun"].attributes,
+            elevation: isNight ? -14.2 : 41.8,
+          },
+          last_updated: ts,
+        },
+      };
+    }
+
+    pushHassToMountedElements();
+    renderEntitiesPanel();
+  }
+
+  // Import primary and any companion card bundles
+  const bundles = Array.isArray(cfg.bundles) && cfg.bundles.length > 0
+    ? cfg.bundles
+    : [
+        {
+          tag: slug,
+          title: cfg.card_title,
+          candidates: isIntegration
+            ? [`./frontend/${slug}.js`, `./${domain}_static/${slug}.js`, `../custom_components/${domain}/frontend/${slug}.js`]
+            : [`./${slug}.js`, `../${slug}.js`],
+        },
+      ];
+
+  for (const bundle of bundles) {
+    await importFirstAvailable(bundle.candidates);
+  }
+
+  const cardChoices = [];
+  const seenCardTags = new Set();
+  for (const b of bundles) {
+    if (!b?.tag || seenCardTags.has(b.tag)) continue;
+    seenCardTags.add(b.tag);
+    cardChoices.push({ tag: b.tag, title: b.title || b.tag });
+  }
+  if (Array.isArray(window.customCards)) {
+    for (const entry of window.customCards) {
+      const candTag = String(entry?.type || "").replace(/^custom:/, "").trim();
+      if (!candTag || seenCardTags.has(candTag) || !customElements.get(candTag)) continue;
+      seenCardTags.add(candTag);
+      cardChoices.push({ tag: candTag, title: entry?.name || candTag });
+    }
+  }
+
+  if (cardChoices.length > 1) {
+    const switcherWrap = document.getElementById("sbx-card-switcher-wrap");
+    const switcher = document.getElementById("sbx-card-switcher");
+    if (switcherWrap && switcher) {
+      switcherWrap.hidden = false;
+      switcher.innerHTML = cardChoices
+        .map(
+          (c) =>
+            `<option value="${escapeSandboxHtml(c.tag)}" ${c.tag === activeCardTag ? "selected" : ""}>${escapeSandboxHtml(c.title)}</option>`
+        )
+        .join("");
+      switcher.addEventListener("change", () => {
+        activeCardTag = switcher.value;
+        mountStage();
+      });
+    }
+  }
+
+  const stagePane = document.getElementById("sbx-stage-pane");
+  const stageMount = document.getElementById("sbx-stage-mount");
+  let activeCardConfigs = {};
+
+  function getCardConfigForTag(tag) {
+    if (activeCardConfigs[tag]) return deepClone(activeCardConfigs[tag]);
+    const CardCtor = customElements.get(tag);
+    let stub = {};
+    if (CardCtor && typeof CardCtor.getStubConfig === "function") {
+      try {
+        stub = CardCtor.getStubConfig(currentHass, Object.keys(statesMap), Object.keys(statesMap)) || {};
+      } catch (_) {
+        stub = CardCtor.getStubConfig() || {};
+      }
+    }
+    const seeded = {
+      type: `custom:${tag}`,
+      ...deepClone(stub),
+      ...(tag === slug && cfg.initial_card_config ? deepClone(cfg.initial_card_config) : {}),
+    };
+    if (!seeded.card_id) {
+      seeded.card_id = `sandbox_${tag.replace(/-/g, "_")}`;
+    }
+    activeCardConfigs[tag] = seeded;
+    return deepClone(seeded);
+  }
+
+  function mountStage() {
+    if (!stageMount || !stagePane) return;
+    stagePane.dataset.layout = activeLayout;
+    stageMount.innerHTML = "";
+    splitEditorEl = null;
+
+    let resolvedTag = activeCardTag;
+    let CardCtor = customElements.get(resolvedTag);
+    if (!CardCtor && Array.isArray(window.customCards) && window.customCards.length > 0) {
+      for (const entry of window.customCards) {
+        const candTag = String(entry?.type || "").replace(/^custom:/, "");
+        if (candTag && customElements.get(candTag)) {
+          resolvedTag = candTag;
+          activeCardTag = candTag;
+          CardCtor = customElements.get(candTag);
+          break;
+        }
+      }
+    }
+    if (!CardCtor) {
+      throw new Error(`Custom element <${activeCardTag}> did not register.`);
+    }
+
+    const cardConfig = getCardConfigForTag(resolvedTag);
+    const el = document.createElement(resolvedTag);
+    el.addEventListener("hass-more-info", (ev) => {
+      pushLog("hass-more-info", ev.detail?.entityId || "(none)");
+    });
+
+    if (activeLayout === "panel") {
+      const panelWrap = document.createElement("hui-panel-view");
+      el.isPanel = true;
+      el.setConfig(cardConfig);
+      panelWrap.appendChild(el);
+      stageMount.appendChild(panelWrap);
+    } else if (activeLayout === "split-editor") {
+      const cardCol = document.createElement("div");
+      cardCol.style.minWidth = "0";
+      el.setConfig(cardConfig);
+      cardCol.appendChild(el);
+
+      const editorCol = document.createElement("div");
+      editorCol.className = "sbx-editor-card";
+      const editorHeading = document.createElement("h2");
+      editorHeading.textContent = `Visual Card Editor (<${activeCardTag}-editor>)`;
+      editorCol.appendChild(editorHeading);
+
+      if (typeof CardCtor.getConfigElement === "function") {
+        Promise.resolve(CardCtor.getConfigElement()).then((ed) => {
+          if (!ed) return;
+          splitEditorEl = ed;
+          ed.hass = currentHass;
+          if (typeof ed.setConfig === "function") {
+            ed.setConfig(cardConfig);
+          }
+          ed.addEventListener("config-changed", (ev) => {
+            const nextCfg = ev.detail?.config;
+            if (!nextCfg) return;
+            activeCardConfigs[activeCardTag] = deepClone(nextCfg);
+            pushLog("config-changed", JSON.stringify(nextCfg));
+            el.setConfig(deepClone(nextCfg));
+            renderBackendInspector();
+          });
+          editorCol.appendChild(ed);
+        });
+      }
+      stageMount.append(cardCol, editorCol);
+    } else {
+      el.isPanel = false;
+      el.setConfig(cardConfig);
+      stageMount.appendChild(el);
+    }
+
+    cardEl = el;
+    cardEl.hass = currentHass;
+
+    if (window.__FORGE_SANDBOX__) {
+      window.__FORGE_SANDBOX__.cardEl = cardEl;
+      window.__FORGE_SANDBOX__.activeCardTag = activeCardTag;
+    }
+    renderBackendInspector();
+  }
+
+  /* ------------------------------ UI Controls ---------------------------- */
+
+  function renderEntitiesPanel() {
+    const panel = document.getElementById("sbx-entities-panel");
+    if (!panel || !pyBackend) return;
+
+    const st = pyBackend.state || {};
+    const house = st.house || {};
+    const budget = st.budget || {};
+    const mode = house.operating_mode || "full";
+    const persona = house.narrator_persona || "victorian_butler";
+    const activeQuests = Array.isArray(st.quests?.active) ? st.quests.active : [];
+    const portalQuest = activeQuests.find((q) => q.id === "core_portal_patrol");
+    const portalProgress = portalQuest
+      ? `${portalQuest.progress?.current ?? 0}/${portalQuest.progress?.target ?? 3}`
+      : "Unlocked!";
+
+    const personas = [
+      { id: "home_narrator", label: "Home Narrator" },
+      { id: "victorian_butler", label: "Victorian Butler" },
+      { id: "ship_ai", label: "Starship AI" },
+      { id: "noir_detective", label: "Noir Detective" },
+      { id: "sarcastic_roommate", label: "Sarcastic Roommate" },
+    ];
+
+    panel.innerHTML = `
+      <div class="sbx-entity-box" data-hc-sim="mode">
+        <div class="sbx-entity-head">
+          <div>
+            <div class="sbx-entity-name">Operating Mode &amp; Narrator</div>
+            <div class="sbx-entity-id">Path A (Local) vs. Path B (Assist / LLM)</div>
+          </div>
+          <span class="sbx-state-badge">Lv. ${Number(house.level || 1)} · ${Number(house.xp || 0)} XP</span>
+        </div>
+        <div class="sbx-chip-row">
+          <button type="button" class="sbx-chip" data-hc-mode="lite" data-active="${mode === "lite"}">
+            Path A: Lite (Local)
+          </button>
+          <button type="button" class="sbx-chip" data-hc-mode="full" data-active="${mode === "full"}">
+            Path B: Full (LLM · ${Number(budget.remaining ?? 0)}/${Number(budget.daily_cap ?? 20)})
+          </button>
+        </div>
+        <div class="sbx-field-row">
+          <span>Narrator Persona</span>
+          <select class="sbx-select" data-hc-persona aria-label="Simulated Narrator Persona">
+            ${personas
+              .map(
+                (p) =>
+                  `<option value="${escapeSandboxHtml(p.id)}"${p.id === persona ? " selected" : ""}>${escapeSandboxHtml(p.label)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+      </div>
+
+      <div class="sbx-entity-box" data-hc-sim="sensors">
+        <div class="sbx-entity-head">
+          <div>
+            <div class="sbx-entity-name">Household Sensor Events</div>
+            <div class="sbx-entity-id">Shadow Observer deterministic triggers</div>
+          </div>
+          <span class="sbx-state-badge">${escapeSandboxHtml(portalProgress)}</span>
+        </div>
+        <div class="sbx-chip-row">
+          <button type="button" class="sbx-btn" data-hc-act="door-event">
+            Open Front Door (+Quest)
+          </button>
+          <button type="button" class="sbx-btn" data-hc-act="morning-habit">
+            Morning Routine (+Streak)
+          </button>
+        </div>
+      </div>
+
+      <div class="sbx-entity-box" data-hc-sim="chat-almanac">
+        <div class="sbx-entity-head">
+          <div>
+            <div class="sbx-entity-name">Appliance Chat &amp; Almanac</div>
+            <div class="sbx-entity-id">Test roast filter, dismiss &amp; yearly echoes</div>
+          </div>
+          <span class="sbx-state-badge">${(st.group_chat || []).filter((m) => !m.dismissed).length} msgs</span>
+        </div>
+        <div class="sbx-chip-row">
+          <button type="button" class="sbx-btn" data-hc-act="banter">
+            Send Appliance Banter
+          </button>
+          <button type="button" class="sbx-btn" data-hc-act="roast">
+            Send Roast Message
+          </button>
+          <button type="button" class="sbx-btn" data-hc-act="almanac-echo">
+            Add On This Day Echo
+          </button>
+        </div>
+      </div>
+
+      <div class="sbx-entity-box" data-hc-sim="actions">
+        <div class="sbx-entity-head">
+          <div>
+            <div class="sbx-entity-name">Integration Actions</div>
+            <div class="sbx-entity-id">home_chronicle.* services</div>
+          </div>
+          <span class="sbx-state-badge">rev ${Number(st.revision || 1)}</span>
+        </div>
+        <div class="sbx-chip-row">
+          <button type="button" class="sbx-chip" data-hc-act="reroll">Reroll LLM Quests</button>
+          <button type="button" class="sbx-chip" data-hc-act="recap">Generate Weekly Recap</button>
+        </div>
+      </div>
+    `;
+
+    for (const btn of panel.querySelectorAll("[data-hc-mode]")) {
+      btn.addEventListener("click", () => {
+        pyBackend.setMode(btn.dataset.hcMode);
+        renderEntitiesPanel();
+        renderBackendInspector();
+      });
+    }
+
+    panel.querySelector("[data-hc-persona]")?.addEventListener("change", (ev) => {
+      pyBackend.setPersona(ev.target.value);
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="door-event"]')?.addEventListener("click", () => {
+      pyBackend.simulateDoorEvent();
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="morning-habit"]')?.addEventListener("click", () => {
+      pyBackend.simulateMorningHabit();
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="banter"]')?.addEventListener("click", () => {
+      pyBackend.simulateApplianceBanter(false);
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="roast"]')?.addEventListener("click", () => {
+      pyBackend.simulateApplianceBanter(true);
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="almanac-echo"]')?.addEventListener("click", () => {
+      pyBackend.simulateAlmanacEcho();
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="reroll"]')?.addEventListener("click", () => {
+      try {
+        pyBackend.mutate(getActiveUser(), "reroll_quests", {});
+      } catch (err) {
+        pushLog("Guard", String(err?.message || err));
+      }
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="recap"]')?.addEventListener("click", () => {
+      pyBackend.mutate(getActiveUser(), "trigger_weekly_recap", {});
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+  }
+
+  function renderBackendInspector() {
+    const panel = document.getElementById("sbx-backend-panel");
+    if (!panel) return;
+    const activeCfg = activeCardConfigs[activeCardTag] || {};
+
+    if (isIntegration && pyBackend) {
+      const domainSvcs = Object.keys(cfg.services?.[domain] || {});
+      const wsCmds = cfg.ws_commands || [`${domain}/get_state`, `${domain}/subscribe`, `${domain}/mutate`];
+      panel.innerHTML = `
+        <div class="sbx-entity-box">
+          <div class="sbx-entity-head">
+            <div class="sbx-entity-name">Simulated Python Integration (\`${escapeSandboxHtml(domain)}\`)</div>
+            <span class="sbx-state-badge">rev ${Number(pyBackend.state.revision) || 1}</span>
+          </div>
+          <div class="sbx-entity-id">Active WS: ${escapeSandboxHtml(wsCmds.join(", "))}</div>
+          ${
+            domainSvcs.length > 0
+              ? `<div class="sbx-chip-row">${domainSvcs
+                  .map(
+                    (svc) =>
+                      `<button type="button" class="sbx-chip" data-run-svc="${escapeSandboxHtml(svc)}">${escapeSandboxHtml(`${domain}.${svc}`)}</button>`
+                  )
+                  .join("")}</div>`
+              : ""
+          }
+          <pre class="sbx-code" data-sandbox-role="integration-store-json">${escapeSandboxHtml(
+            JSON.stringify(pyBackend.state, null, 2)
+          )}</pre>
+        </div>
+        <div class="sbx-entity-box">
+          <div class="sbx-entity-name">Active Card Config (\`custom:${escapeSandboxHtml(activeCardTag)}\`)</div>
+          <pre class="sbx-code">${escapeSandboxHtml(JSON.stringify(activeCfg, null, 2))}</pre>
+        </div>
+      `;
+      for (const btn of panel.querySelectorAll("[data-run-svc]")) {
+        btn.addEventListener("click", () => {
+          handleServiceCall(domain, btn.dataset.runSvc, {});
+        });
+      }
+    } else {
+      const gridOpts = typeof cardEl?.getGridOptions === "function" ? cardEl.getGridOptions() : null;
+      const cardSize = typeof cardEl?.getCardSize === "function" ? cardEl.getCardSize() : null;
+      panel.innerHTML = `
+        <div class="sbx-entity-box">
+          <div class="sbx-entity-head">
+            <div class="sbx-entity-name">Card Config (\`custom:${escapeSandboxHtml(activeCardTag)}\`)</div>
+            <span class="sbx-state-badge">Size: ${escapeSandboxHtml(cardSize ?? "?")}</span>
+          </div>
+          ${
+            gridOpts
+              ? `<div class="sbx-entity-id">getGridOptions(): ${escapeSandboxHtml(JSON.stringify(gridOpts))}</div>`
+              : ""
+          }
+          <pre class="sbx-code">${escapeSandboxHtml(JSON.stringify(activeCfg, null, 2))}</pre>
+        </div>
+      `;
+    }
+  }
+
+  // Wire topbar & tab events
+  for (const tabBtn of document.querySelectorAll(".sbx-tab")) {
+    tabBtn.addEventListener("click", () => {
+      const target = tabBtn.dataset.tab;
+      for (const b of document.querySelectorAll(".sbx-tab")) {
+        b.setAttribute("aria-selected", String(b === tabBtn));
+      }
+      for (const p of document.querySelectorAll(".sbx-tab-panel")) {
+        p.dataset.active = String(p.dataset.panel === target);
+      }
+    });
+  }
+
+  document.getElementById("sbx-theme-btn")?.addEventListener("click", (ev) => {
+    activeTheme = activeTheme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.haTheme = activeTheme;
+    ev.currentTarget.textContent = `Theme: ${activeTheme === "dark" ? "Dark" : "Light"}`;
+    pushHassToMountedElements();
+  });
+
+  document.getElementById("sbx-sidebar-btn")?.addEventListener("click", () => {
+    const ws = document.getElementById("sbx-workspace");
+    if (ws) {
+      ws.dataset.sidebar = ws.dataset.sidebar === "closed" ? "open" : "closed";
+    }
+  });
+
+  document.getElementById("sbx-layout-select")?.addEventListener("change", (ev) => {
+    activeLayout = ev.target.value;
+    mountStage();
+  });
+
+  document.getElementById("sbx-grid-cols")?.addEventListener("input", (ev) => {
+    const cols = Number(ev.target.value) || 12;
+    const px = Math.round((cols / 12) * 620);
+    stagePane?.style.setProperty("--sbx-sections-width", `${px}px`);
+    const lbl = document.getElementById("sbx-grid-label");
+    if (lbl) lbl.textContent = `Sections Grid: ${cols} / 12 columns (${px}px)`;
+  });
+
+  document.getElementById("sbx-user-switcher")?.addEventListener("change", (ev) => {
+    activeUserRole = ev.target.value;
+    pushLog("Auth Switch", `${getActiveUser().name} (is_admin=${getActiveUser().is_admin})`);
+    pushHassToMountedElements();
+    if (pyBackend) pyBackend._notifySubscribers();
+  });
+
+  document.getElementById("sbx-reset-btn")?.addEventListener("click", () => {
+    try {
+      window.sessionStorage.clear();
+      for (const k of Object.keys(window.localStorage)) {
+        if (k.includes(slug.replace(/-/g, "_")) || k.includes(slug)) {
+          window.localStorage.removeItem(k);
+        }
+      }
+    } catch (_) {}
+    statesMap = buildDefaultFakeStates(cfg.extra_entities || {});
+    activeCardConfigs = {};
+    if (pyBackend) pyBackend.reset();
+    pushHassToMountedElements();
+    renderEntitiesPanel();
+    mountStage();
+    pushLog("Reset", "Restored default in-memory entities & card state");
+  });
+
+  window.__FORGE_SANDBOX__ = {
+    ready: false,
+    mode: cfg.target_type,
+    slug,
+    domain,
+    cardEl: null,
+    hass: currentHass,
+    pyBackend,
+    callLog,
+    setEntityState: mutateEntityState,
+    switchUser(role) {
+      activeUserRole = role === "member" ? "member" : "admin";
+      const sel = document.getElementById("sbx-user-switcher");
+      if (sel) sel.value = activeUserRole;
+      pushHassToMountedElements();
+      if (pyBackend) pyBackend._notifySubscribers();
+    },
+    switchTheme(theme) {
+      activeTheme = theme === "light" ? "light" : "dark";
+      document.documentElement.dataset.haTheme = activeTheme;
+      pushHassToMountedElements();
+    },
+    switchLayout(layout) {
+      activeLayout = layout;
+      mountStage();
+    },
+  };
+
+  renderEntitiesPanel();
+  mountStage();
+  window.__FORGE_SANDBOX__.ready = true;
+  document.body.dataset.sandboxReady = "true";
+}
+
+bootstrapSandbox().catch((err) => {
+  console.error("[forge-ha-sandbox] Failed to initialize sandbox:", err);
+  const banner = document.getElementById("sbx-error-banner");
+  if (banner) {
+    banner.style.display = "block";
+    banner.textContent = `Sandbox initialization error: ${err?.message || err}`;
+  }
+  document.body.dataset.sandboxError = String(err?.message || err);
+});
