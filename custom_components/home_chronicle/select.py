@@ -19,7 +19,10 @@ from .const import (
     PERSONA_HOME_NARRATOR,
     PERSONA_OFF,
 )
+from .sensor import build_chronicle_device_info
 from .storage import HomeChronicleStoreManager
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -28,13 +31,17 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up `select.home_chronicle_narrator_persona`."""
-    store: HomeChronicleStoreManager = hass.data[DOMAIN]["manager"]
+    runtime = getattr(entry, "runtime_data", None)
+    store: HomeChronicleStoreManager = (
+        runtime.manager if runtime is not None else hass.data[DOMAIN]["manager"]
+    )
     async_add_entities([HomeChroniclePersonaSelect(hass, entry, store)])
 
 
 class HomeChroniclePersonaSelect(SelectEntity):
     """Live switcher between `off`, `home_narrator`, and Full Mode personas."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_icon = "mdi:account-voice"
 
@@ -50,7 +57,8 @@ class HomeChroniclePersonaSelect(SelectEntity):
         self._store = store
         self._unsub: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{DOMAIN}_narrator_persona"
-        self._attr_name = "HomeChronicle Narrator Persona"
+        self._attr_name = "Narrator Persona"
+        self._attr_device_info = build_chronicle_device_info(entry)
         self.entity_id = f"select.{DOMAIN}_narrator_persona"
 
     async def async_added_to_hass(self) -> None:

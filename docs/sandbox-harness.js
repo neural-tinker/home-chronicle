@@ -2587,10 +2587,18 @@ class HomeChronicleMockBackend {
   }
 
   _buildInitialState() {
+    const trackedEntities = [
+      "binary_sensor.front_door",
+      "lock.front_door",
+      "climate.main_thermostat",
+      "sensor.kitchen_fridge_door",
+      "sensor.washer_state",
+    ];
     return {
       revision: 1,
       global_settings: {
         admin_lock: true,
+        admin_lock_overridden: false,
         admin_control_only: false,
       },
       card_settings: {},
@@ -2598,10 +2606,71 @@ class HomeChronicleMockBackend {
         name: "Sandbox Home",
         operating_mode: "full",
         narrator_persona: "victorian_butler",
+        conversation_agent_id: "conversation.ollama_llama3",
+        spark_pulse_ready: true,
         xp: 320,
         level: 2,
         xp_to_next_level: 180,
         title: "Steady Sanctum",
+      },
+      setup: {
+        operating_mode: "full",
+        conversation_agent_id: "conversation.ollama_llama3",
+        narrator_persona: "victorian_butler",
+        custom_persona_prompt: "",
+        auto_cast_appliances: true,
+        setup_banner_dismissed: false,
+        available_agents: [
+          {
+            id: "conversation.ollama_llama3",
+            name: "Ollama (llama3.2:latest — Local)",
+            kind: "llm",
+            hint: "Local LLM",
+          },
+          {
+            id: "conversation.home_assistant",
+            name: "Home Assistant Assist",
+            kind: "ha_assist",
+            hint: "HA Assist",
+          },
+          {
+            id: "conversation.google_generative_ai",
+            name: "Google Generative AI",
+            kind: "llm",
+            hint: "Cloud LLM",
+          },
+        ],
+        tracked_entities: trackedEntities,
+        selectable_entities: [
+          { entity_id: "binary_sensor.front_door", label: "Front Door", domain: "binary_sensor", selected: true },
+          { entity_id: "lock.front_door", label: "Front Door Lock", domain: "lock", selected: true },
+          { entity_id: "climate.main_thermostat", label: "Main Thermostat", domain: "climate", selected: true },
+          { entity_id: "sensor.kitchen_fridge_door", label: "Kitchen Fridge", domain: "sensor", selected: true },
+          { entity_id: "sensor.washer_state", label: "Laundry Washer", domain: "sensor", selected: true },
+        ],
+        cast_members: [
+          {
+            entity_id: "sensor.kitchen_fridge_door",
+            name: "Kitchen Fridge",
+            role: "Cold-Chain Quartermaster",
+            avatar: "mdi:fridge-outline",
+            accent_color: "#38bdf8",
+          },
+          {
+            entity_id: "climate.main_thermostat",
+            name: "Main Thermostat",
+            role: "Hearth Keeper",
+            avatar: "mdi:thermostat",
+            accent_color: "#fb923c",
+          },
+          {
+            entity_id: "sensor.washer_state",
+            name: "Laundry Washer",
+            role: "Spin-Cycle Bard",
+            avatar: "mdi:washing-machine",
+            accent_color: "#a78bfa",
+          },
+        ],
       },
       budget: {
         daily_cap: 20,
@@ -2615,6 +2684,10 @@ class HomeChronicleMockBackend {
           id: "secure_threshold",
           title: "Sealed Thresholds",
           description: "No exterior door or garage left open longer than 15 minutes.",
+          how_to_complete: "Keep Front Door closed (never open > 15 min) until midnight.",
+          matched_devices: [
+            { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
+          ],
           type: "avoidance",
           current: 5,
           best: 9,
@@ -2624,6 +2697,10 @@ class HomeChronicleMockBackend {
           id: "steady_hearth",
           title: "Steady Hearth",
           description: "Climate stayed within comfort band without rapid overrides.",
+          how_to_complete: "Keep Main Thermostat under 6 manual mode/setpoint flips today.",
+          matched_devices: [
+            { entity_id: "climate.main_thermostat", alias: "Main Thermostat", state: "heat", icon: "mdi:thermostat" },
+          ],
           type: "avoidance",
           current: 3,
           best: 6,
@@ -2633,6 +2710,10 @@ class HomeChronicleMockBackend {
           id: "night_watch",
           title: "Night Watch Lockup",
           description: "All smart locks secured before quiet hours.",
+          how_to_complete: "Secure Front Door Lock during evening watch (19:00–23:59).",
+          matched_devices: [
+            { entity_id: "lock.front_door", alias: "Front Door Lock", state: "locked", icon: "mdi:lock" },
+          ],
           type: "habit",
           current: 4,
           best: 7,
@@ -2642,6 +2723,11 @@ class HomeChronicleMockBackend {
           id: "morning_ritual",
           title: "Morning Spark",
           description: "Morning household activity recorded between 05:30 and 10:30.",
+          how_to_complete: "Trigger any tracked door, climate, or appliance between 05:30 and 10:30.",
+          matched_devices: [
+            { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
+            { entity_id: "sensor.kitchen_fridge_door", alias: "Kitchen Fridge", state: "closed", icon: "mdi:fridge-outline" },
+          ],
           type: "habit",
           current: 6,
           best: 8,
@@ -2651,35 +2737,51 @@ class HomeChronicleMockBackend {
       quests: {
         active: [
           {
+            id: "core_first_spark",
+            source: "core",
+            title: "First Spark Check-In",
+            flavor: "Awaken the Chronicle ledger with your household's first live Spark Pulse.",
+            how_to_complete: "Tap the Spark Pulse wand in the toolbar, or trigger any tracked home device once.",
+            matched_devices: [
+              { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
+            ],
+            xp: 75,
+            rarity: "common",
+            rule: { allow_spark_pulse: true },
+            progress: { current: 0, target: 1 },
+            progress_label: "Ready · Tap Spark Pulse",
+          },
+          {
             id: "core_portal_patrol",
             source: "core",
             title: "Portal Patrol",
             flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
+            how_to_complete: "Open or close Front Door 3 times within 60 min.",
+            matched_devices: [
+              { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
+            ],
             xp: 100,
             rarity: "common",
             progress: { current: 1, target: 3 },
+            progress_label: "1 / 3 events · 60 min window",
           },
           {
             id: "core_bastion_lock",
             source: "core",
             title: "Bastion Under Lock",
             flavor: "Keep a smart lock secured continuously for 60 minutes.",
+            how_to_complete: "Keep Front Door Lock in 'locked' state continuously for 60 min.",
+            matched_devices: [
+              { entity_id: "lock.front_door", alias: "Front Door Lock", state: "locked", icon: "mdi:lock" },
+            ],
             xp: 150,
             rarity: "uncommon",
             progress: { current: 0, target: 1 },
+            progress_label: "18 / 60 min 'locked'",
           },
           deepClone(HC_LLM_QUEST_POOL[0]),
         ],
         unlocked: [
-          {
-            id: "core_dawn_chronicle",
-            title: "Dawn Awakens",
-            rarity: "common",
-            xp: 120,
-            unlocked_at: "Today · 07:45",
-            flavor_text:
-              "First morning stirrings recorded across the threshold (+120 XP).",
-          },
           {
             id: "core_three_night_watch",
             title: "Three-Night Watch",
@@ -2688,6 +2790,15 @@ class HomeChronicleMockBackend {
             unlocked_at: "Yesterday · 22:15",
             flavor_text:
               "Household maintained Night Watch Lockup for 3 consecutive evenings (+250 XP).",
+          },
+          {
+            id: "core_dawn_chronicle",
+            title: "Dawn Awakens",
+            rarity: "common",
+            xp: 120,
+            unlocked_at: "Today · 07:45",
+            flavor_text:
+              "First morning stirrings recorded across the threshold (+120 XP).",
           },
         ],
       },
@@ -2810,12 +2921,15 @@ class HomeChronicleMockBackend {
   setMode(mode) {
     const clean = mode === "lite" ? "lite" : "full";
     this.state.house.operating_mode = clean;
+    if (this.state.setup) this.state.setup.operating_mode = clean;
     if (clean === "lite") {
       this.state.house.narrator_persona = "home_narrator";
+      if (this.state.setup) this.state.setup.narrator_persona = "home_narrator";
       this.state.budget.remaining = 0;
     } else {
       if (this.state.house.narrator_persona === "home_narrator") {
         this.state.house.narrator_persona = "victorian_butler";
+        if (this.state.setup) this.state.setup.narrator_persona = "victorian_butler";
       }
       this.state.budget.remaining = Math.max(
         0,
@@ -2828,8 +2942,10 @@ class HomeChronicleMockBackend {
 
   setPersona(persona) {
     this.state.house.narrator_persona = persona;
+    if (this.state.setup) this.state.setup.narrator_persona = persona;
     if (persona !== "home_narrator" && persona !== "off") {
       this.state.house.operating_mode = "full";
+      if (this.state.setup) this.state.setup.operating_mode = "full";
       this.state.budget.remaining = Math.max(
         0,
         this.state.budget.daily_cap - this.state.budget.llm_calls_used
@@ -2848,17 +2964,23 @@ class HomeChronicleMockBackend {
         source: "core",
         title: "Portal Patrol",
         flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
+        how_to_complete: "Open or close Front Door 3 times within 60 min.",
+        matched_devices: [
+          { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
+        ],
         xp: 100,
         rarity: "common",
         progress: { current: 0, target: 3 },
+        progress_label: "0 / 3 events · 60 min window",
       };
       active.unshift(quest);
     }
     quest.progress.current += 1;
+    quest.progress_label = `${quest.progress.current} / ${quest.progress.target} events · 60 min window`;
     if (quest.progress.current >= quest.progress.target) {
       this.state.quests.active = active.filter((q) => q.id !== "core_portal_patrol");
       this._awardXp(quest.xp);
-      this.state.quests.unlocked.unshift({
+      this.state.quests.unlocked.push({
         id: `unlock_portal_${Date.now()}`,
         title: "Portal Patrol",
         rarity: "common",
@@ -2890,13 +3012,13 @@ class HomeChronicleMockBackend {
     const tpl = pool[this._banterCursor % pool.length];
     this._banterCursor += 1;
     this._msgSeq += 1;
-    this.state.group_chat.unshift({
+    this.state.group_chat.push({
       id: `msg_sim_${this._msgSeq}`,
       ...deepClone(tpl),
       ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       dismissed: false,
     });
-    if (this.state.group_chat.length > 50) this.state.group_chat.pop();
+    if (this.state.group_chat.length > 50) this.state.group_chat.shift();
     this.pushLog("Group Chat", `${tpl.sender_name}${tpl.is_roast ? " (roast)" : ""}`);
     this._bumpAndNotify();
   }
@@ -2915,36 +3037,140 @@ class HomeChronicleMockBackend {
 
   mutate(user, action, payload = {}, _opId = null) {
     const isAdmin = Boolean(user?.is_admin);
+    let extraMeta = {};
     if (action === "update_global_settings") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       if ("admin_lock" in payload) {
         this.state.global_settings.admin_lock = Boolean(payload.admin_lock);
+        this.state.global_settings.admin_lock_overridden = true;
       }
       if ("admin_control_only" in payload) {
         this.state.global_settings.admin_control_only = Boolean(payload.admin_control_only);
       }
+    } else if (action === "reset_admin_lock_override") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      this.state.global_settings.admin_lock_overridden = false;
     } else if (action === "update_card_settings") {
       if (this.state.global_settings.admin_lock && !isAdmin) {
         throw new Error("Unauthorized: Card settings are locked by Admin");
       }
       const cid = String(payload.card_id || "default");
       this.state.card_settings[cid] = deepClone(payload.settings || payload);
+    } else if (action === "spark_pulse") {
+      const starter = this.state.quests.active.find((q) => q.id === "core_first_spark");
+      const xp = starter ? 75 : 15;
+      if (starter) {
+        this.state.quests.active = this.state.quests.active.filter((q) => q.id !== "core_first_spark");
+        this.state.quests.unlocked.push({
+          id: `unlock_spark_${Date.now()}`,
+          title: "First Spark Check-In",
+          rarity: "common",
+          xp: 75,
+          unlocked_at: `Today · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+          flavor_text: "Spark Pulse lit the household chronicle (+75 XP).",
+        });
+      }
+      this._awardXp(xp);
+      this.state.house.spark_pulse_ready = false;
+      this._msgSeq += 1;
+      this.state.group_chat.push({
+        id: `msg_spark_${this._msgSeq}`,
+        sender_type: "appliance",
+        sender_entity: "sensor.kitchen_fridge_door",
+        sender_name: "Kitchen Fridge",
+        avatar: "mdi:fridge-outline",
+        accent_color: "#38bdf8",
+        message: starter
+          ? "Spark Pulse received! First Spark Check-In unlocked (+75 XP) — the cast is awake."
+          : "Daily Spark Pulse logged (+15 XP). Cold-chain telemetry nominal.",
+        ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        is_roast: false,
+        dismissed: false,
+      });
+      if (this.state.group_chat.length > 50) this.state.group_chat.shift();
+      extraMeta = {
+        outcome: starter ? "quest_unlocked" : "pulse_logged",
+        xp_awarded: xp,
+        title: "First Spark Check-In",
+      };
+      this.pushLog("Spark Pulse", starter ? "Unlocked First Spark Check-In (+75 XP)" : "Logged daily pulse (+15 XP)");
     } else if (action === "reroll_quests") {
-      if (this.state.house.operating_mode !== "full") {
-        throw new Error("Quest reroll requires Full Mode (Assist / LLM).");
-      }
-      if (this.state.budget.remaining <= 0) {
-        throw new Error("Daily LLM budget reached; resets at midnight.");
-      }
-      this.state.budget.llm_calls_used += 1;
-      this.state.budget.remaining = Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used);
-      this.state.budget.in_priority_reserve =
-        this.state.budget.remaining <= Math.ceil(this.state.budget.daily_cap * 0.2);
       const nextQuest = deepClone(HC_LLM_QUEST_POOL[this._questCursor % HC_LLM_QUEST_POOL.length]);
       this._questCursor += 1;
-      this.state.quests.active = this.state.quests.active.filter((q) => q.source !== "llm");
-      this.state.quests.active.push(nextQuest);
-      this.pushLog("LLM Reroll", `Dealt '${nextQuest.title}' (${this.state.budget.remaining} credits left)`);
+      if (this.state.house.operating_mode === "lite") {
+        nextQuest.source = "core";
+        nextQuest.how_to_complete = nextQuest.how_to_complete || nextQuest.flavor;
+        this.state.quests.active = this.state.quests.active.filter((q) => q.id !== nextQuest.id);
+        this.state.quests.active.push(nextQuest);
+        extraMeta = { mode: "lite", quest_title: nextQuest.title };
+        this.pushLog("Local Shuffle", `Dealt '${nextQuest.title}' (0 API calls)`);
+      } else {
+        if (this.state.budget.remaining <= 0) {
+          throw new Error("Daily LLM budget reached; resets at midnight.");
+        }
+        this.state.budget.llm_calls_used += 1;
+        this.state.budget.remaining = Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used);
+        this.state.budget.in_priority_reserve =
+          this.state.budget.remaining <= Math.ceil(this.state.budget.daily_cap * 0.2);
+        nextQuest.how_to_complete = nextQuest.how_to_complete || nextQuest.flavor;
+        this.state.quests.active = this.state.quests.active.filter((q) => q.source !== "llm");
+        this.state.quests.active.push(nextQuest);
+        extraMeta = { mode: "full", quest_title: nextQuest.title };
+        this.pushLog("LLM Reroll", `Dealt '${nextQuest.title}' (${this.state.budget.remaining} credits left)`);
+      }
+    } else if (action === "test_conversation_agent") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      const agentId = String(payload.conversation_agent_id || "").trim();
+      if (!agentId) {
+        extraMeta = { ok: false, error: "Select or enter a Conversation Agent ID first." };
+      } else {
+        extraMeta = {
+          ok: true,
+          agent_id: agentId,
+          sample: "The threshold stands calm and the ledger is ready, Your Grace.",
+        };
+        this.pushLog("Agent Test", `${agentId} -> OK (simulated offline reply)`);
+      }
+    } else if (action === "configure_chronicle_setup") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      const nextMode = payload.operating_mode === "full" ? "full" : "lite";
+      const nextAgent = String(payload.conversation_agent_id || "").trim();
+      if (nextMode === "full" && !nextAgent) {
+        throw new Error("Select a Conversation Agent to enable Assist / Local LLM Mode.");
+      }
+      this.state.house.operating_mode = nextMode;
+      this.state.house.conversation_agent_id = nextAgent;
+      if (payload.narrator_persona) {
+        this.state.house.narrator_persona = String(payload.narrator_persona);
+      } else if (nextMode === "lite") {
+        this.state.house.narrator_persona = "home_narrator";
+      }
+      if (this.state.setup) {
+        this.state.setup.operating_mode = nextMode;
+        this.state.setup.conversation_agent_id = nextAgent;
+        this.state.setup.narrator_persona = this.state.house.narrator_persona;
+        if ("custom_persona_prompt" in payload) {
+          this.state.setup.custom_persona_prompt = String(payload.custom_persona_prompt || "");
+        }
+        if ("auto_cast_appliances" in payload) {
+          this.state.setup.auto_cast_appliances = Boolean(payload.auto_cast_appliances);
+        }
+        if (Array.isArray(payload.tracked_entity_ids)) {
+          this.state.setup.tracked_entities = payload.tracked_entity_ids.slice();
+          for (const ent of this.state.setup.selectable_entities || []) {
+            ent.selected = payload.tracked_entity_ids.includes(ent.entity_id);
+          }
+        }
+      }
+      this.state.budget.remaining =
+        nextMode === "full"
+          ? Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used)
+          : 0;
+      extraMeta = { operating_mode: nextMode, conversation_agent_id: nextAgent };
+      this.pushLog("AI Setup", `Saved mode=${nextMode}, persona=${this.state.house.narrator_persona}`);
+    } else if (action === "dismiss_setup_banner") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      if (this.state.setup) this.state.setup.setup_banner_dismissed = true;
     } else if (action === "trigger_weekly_recap") {
       const topStreak = Object.values(this.state.streaks).sort((a, b) => b.current - a.current)[0];
       this.state.weekly_recap = {
@@ -2970,7 +3196,7 @@ class HomeChronicleMockBackend {
     this._bumpAndNotify();
     return {
       state: this.getStateForUser(user, true),
-      meta: { revision: this.state.revision, action },
+      meta: { revision: this.state.revision, action, ...extraMeta },
     };
   }
 
@@ -3786,7 +4012,8 @@ async function bootstrapSandbox() {
           <span class="sbx-state-badge">rev ${Number(st.revision || 1)}</span>
         </div>
         <div class="sbx-chip-row">
-          <button type="button" class="sbx-chip" data-hc-act="reroll">Reroll LLM Quests</button>
+          <button type="button" class="sbx-chip" data-hc-act="spark-pulse">Spark Pulse Check-In</button>
+          <button type="button" class="sbx-chip" data-hc-act="reroll">Shuffle / Reroll Quests</button>
           <button type="button" class="sbx-chip" data-hc-act="recap">Generate Weekly Recap</button>
         </div>
       </div>
@@ -3832,6 +4059,12 @@ async function bootstrapSandbox() {
 
     panel.querySelector('[data-hc-act="almanac-echo"]')?.addEventListener("click", () => {
       pyBackend.simulateAlmanacEcho();
+      renderEntitiesPanel();
+      renderBackendInspector();
+    });
+
+    panel.querySelector('[data-hc-act="spark-pulse"]')?.addEventListener("click", () => {
+      pyBackend.mutate(getActiveUser(), "spark_pulse", {});
       renderEntitiesPanel();
       renderBackendInspector();
     });

@@ -10,8 +10,8 @@ dismiss_quest:
       selector:
         text: {}
 reroll_quests:
-  name: "Reroll Quests"
-  description: "Trigger a guarded Assist / LLM quest refresh consuming 1 priority budget credit."
+  name: "Shuffle or Reroll Quests"
+  description: "Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode."
   fields: {}
 dismiss_chat_message:
   name: "Dismiss Chat Message"
@@ -27,4 +27,8 @@ dismiss_chat_message:
 trigger_weekly_recap:
   name: "Trigger Weekly Recap"
   description: "Generate a structured Household RPG Recap summary."
+  fields: {}
+spark_pulse:
+  name: "Trigger Spark Pulse Check-In"
+  description: "Complete the First Spark starter quest or log a live household appliance pulse check-in."
   fields: {}

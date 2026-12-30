@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_AUTO_CAST_APPLIANCES,
     CONF_BATCH_WINDOW_SEC,
     CONF_CAST_MEMBERS,
     CONF_CHRONICLE_CHIME_IN,
@@ -29,6 +30,7 @@ from .const import (
     CONF_PER_ENTITY_COOLDOWN_MIN,
     CONF_PERSON_PRIVACY,
     CONF_TRACKED_ENTITIES,
+    DEFAULT_AUTO_CAST_APPLIANCES,
     DEFAULT_BATCH_WINDOW_SEC,
     DEFAULT_CHRONICLE_CHIME_IN,
     DEFAULT_DAILY_LLM_CAP,
@@ -47,11 +49,13 @@ from .const import (
     PERSONA_LABELS,
     PERSONA_OFF,
     PERSONA_SYSTEM_VOICES,
+    PRIMITIVE_DURATION_EXCEEDED,
     PRIORITY_RESERVE_RATIO,
     QUEST_XP_MAX,
     QUEST_XP_MIN,
     SUPPORTED_RULE_PRIMITIVES,
 )
+from .discovery import resolve_effective_cast_members
 from .notifications import (
     get_non_roastable_person_tokens,
     get_roast_eligible_people,
@@ -73,7 +77,6 @@ def _extract_json_payload(raw_text: str) -> Any:
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError:
-        # Attempt to locate outermost JSON object or array
         obj_start = cleaned.find("{")
         arr_start = cleaned.find("[")
         candidates: list[tuple[int, str, str]] = []
@@ -119,7 +122,6 @@ def _collect_rule_entities(rule: dict[str, Any]) -> set[str]:
         for item in entities_list:
             if isinstance(item, str) and item.strip():
                 referenced.add(item.strip().lower())
-    # Scan all string fields in rule for explicit entity IDs
     for val in rule.values():
         if isinstance(val, str):
             for match in _ENTITY_ID_RE.finditer(val.lower()):
@@ -158,6 +160,7 @@ def validate_and_quarantine_quests(
             continue
         title = str(item.get("title") or "").strip()
         flavor = str(item.get("flavor") or item.get("description") or "").strip()
+        how_to = str(item.get("how_to_complete") or item.get("objective") or "").strip()
         rule = item.get("rule")
         if not title or not isinstance(rule, dict):
             continue
@@ -168,7 +171,6 @@ def validate_and_quarantine_quests(
 
         referenced_entities = _collect_rule_entities(rule)
         if not referenced_entities:
-            # LLM quests must bind to at least one approved tracked entity or domain
             has_domain = any(
                 isinstance(rule.get(k), str) and rule.get(k)
                 for k in ("domain", "primary_domain", "streak_id")
@@ -188,7 +190,7 @@ def validate_and_quarantine_quests(
         if quarantined:
             continue
 
-        combined_text = f"{title} {flavor} {json.dumps(rule)}".lower()
+        combined_text = f"{title} {flavor} {how_to} {json.dumps(rule)}".lower()
         for token in blocked_person_tokens:
             if token and re.search(rf"(?<![a-z0-9_]){re.escape(token)}(?![a-z0-9_])", combined_text):
                 quarantined = True
@@ -207,26 +209,33 @@ def validate_and_quarantine_quests(
             rarity = "uncommon"
 
         target = 1
-        for t_key in ("count", "target_days"):
-            if rule.get(t_key) is not None:
-                try:
-                    target = max(1, int(rule[t_key]))
-                except (TypeError, ValueError):
-                    target = 1
+        if primitive == PRIMITIVE_DURATION_EXCEEDED and rule.get("duration_sec") is not None:
+            try:
+                target = max(1, int(rule["duration_sec"]))
+            except (TypeError, ValueError):
+                target = 60
+        else:
+            for t_key in ("count", "target_days"):
+                if rule.get(t_key) is not None:
+                    try:
+                        target = max(1, int(rule[t_key]))
+                    except (TypeError, ValueError):
+                        target = 1
 
-        valid_quests.append(
-            {
-                "id": str(item.get("id") or f"llm_{uuid.uuid4().hex[:8]}"),
-                "source": "llm",
-                "title": title[:80],
-                "flavor": (flavor or title)[:220],
-                "xp": clamped_xp,
-                "rarity": rarity,
-                "rule": dict(rule),
-                "progress": {"current": 0, "target": target},
-                "expires_at": item.get("expires_at"),
-            }
-        )
+        quest_entry: dict[str, Any] = {
+            "id": str(item.get("id") or f"llm_{uuid.uuid4().hex[:8]}"),
+            "source": "llm",
+            "title": title[:80],
+            "flavor": (flavor or title)[:220],
+            "xp": clamped_xp,
+            "rarity": rarity,
+            "rule": dict(rule),
+            "progress": {"current": 0, "target": target},
+            "expires_at": item.get("expires_at"),
+        }
+        if how_to:
+            quest_entry["how_to_complete"] = how_to[:220]
+        valid_quests.append(quest_entry)
         if len(valid_quests) >= MAX_ACTIVE_LLM_QUESTS:
             break
 
@@ -320,7 +329,6 @@ def validate_and_quarantine_banter(
             continue
 
         if sender_ent not in allowed_entities:
-            # Quarantine hallucinated entity IDs
             continue
 
         cast_info = cast_by_entity.get(sender_ent, {})
@@ -359,18 +367,41 @@ class HomeChronicleLlmGovernor:
         self._single_flight_lock = asyncio.Lock()
         self._pending_batch: list[dict[str, Any]] = []
         self._batch_timer_unsub: CALLBACK_TYPE | None = None
+        self._inflight_tasks: set[asyncio.Task[Any]] = set()
+        self._stopped = False
         self._config: dict[str, Any] = {}
 
     def update_config(self, config: dict[str, Any]) -> None:
         """Refresh active Config Entry settings."""
         self._config = dict(config)
 
+    @callback
+    def _spawn_task(self, coro: Any) -> asyncio.Task[Any] | None:
+        """Spawn a tracked background task so `async_stop()` can cancel and await it."""
+        if self._stopped:
+            coro.close()
+            return None
+        task: asyncio.Task[Any] = self.hass.async_create_task(coro)
+        self._inflight_tasks.add(task)
+        task.add_done_callback(self._inflight_tasks.discard)
+        return task
+
     async def async_stop(self) -> None:
-        """Cancel any pending batching timer on unload."""
+        """Cancel any pending batching timer and in-flight LLM tasks on unload."""
+        self._stopped = True
         if self._batch_timer_unsub is not None:
             self._batch_timer_unsub()
             self._batch_timer_unsub = None
         self._pending_batch.clear()
+        pending = [t for t in list(self._inflight_tasks) if not t.done()]
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._inflight_tasks.clear()
 
     def is_full_mode_enabled(self) -> bool:
         """Return True when Full Mode (`conversation.process`) is active and unmuted."""
@@ -464,14 +495,13 @@ class HomeChronicleLlmGovernor:
         now: datetime | None = None,
     ) -> str | None:
         """Run a single-flight, timeout-guarded `conversation.process` call."""
-        if not self.can_spend_budget(priority=priority, now=now):
+        if self._stopped or not self.can_spend_budget(priority=priority, now=now):
             _LOGGER.debug(
                 "HomeChronicle LLM call skipped (budget/reserve or Lite Mode, priority=%s).",
                 priority,
             )
             return None
 
-        # Single-flight non-blocking check: never queue behind active voice Assist calls
         if self._single_flight_lock.locked():
             _LOGGER.debug("HomeChronicle single-flight lock busy; skipping overlapping LLM call.")
             return None
@@ -482,7 +512,7 @@ class HomeChronicleLlmGovernor:
         )
 
         async with self._single_flight_lock:
-            if not self.can_spend_budget(priority=priority, now=now):
+            if self._stopped or not self.can_spend_budget(priority=priority, now=now):
                 return None
 
             budget = self._sync_budget_day(now)
@@ -518,6 +548,8 @@ class HomeChronicleLlmGovernor:
                 )
                 return None
 
+            if self._stopped:
+                return None
             return _extract_speech_from_conversation_result(resp)
 
     def queue_notable_event(
@@ -527,7 +559,7 @@ class HomeChronicleLlmGovernor:
         now: datetime | None = None,
     ) -> bool:
         """Queue a notable state event into the 90-second batching window (Full Mode only)."""
-        if not self.is_full_mode_enabled():
+        if self._stopped or not self.is_full_mode_enabled():
             return False
         ent_id = str(event_item.get("entity_id") or "").strip()
         if ent_id and self.is_entity_on_cooldown(ent_id, now=now):
@@ -545,7 +577,7 @@ class HomeChronicleLlmGovernor:
             @callback
             def _on_window_elapsed(_fired_at: datetime) -> None:
                 self._batch_timer_unsub = None
-                self.hass.async_create_task(self.async_flush_banter_batch())
+                self._spawn_task(self.async_flush_banter_batch())
 
             self._batch_timer_unsub = async_call_later(
                 self.hass, window_sec, _on_window_elapsed
@@ -560,7 +592,7 @@ class HomeChronicleLlmGovernor:
             self._batch_timer_unsub()
             self._batch_timer_unsub = None
 
-        if not self._pending_batch:
+        if self._stopped or not self._pending_batch:
             return []
 
         if not self.can_spend_budget(priority=False, now=now) or self.is_global_banter_on_cooldown(
@@ -570,7 +602,8 @@ class HomeChronicleLlmGovernor:
             return []
 
         if self._single_flight_lock.locked():
-            # Keep merged events for a retry window rather than blocking Assist
+            if self._stopped:
+                return []
             window_sec = float(
                 self._config.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
             )
@@ -578,7 +611,7 @@ class HomeChronicleLlmGovernor:
             @callback
             def _retry_later(_fired_at: datetime) -> None:
                 self._batch_timer_unsub = None
-                self.hass.async_create_task(self.async_flush_banter_batch())
+                self._spawn_task(self.async_flush_banter_batch())
 
             self._batch_timer_unsub = async_call_later(
                 self.hass, window_sec, _retry_later
@@ -593,10 +626,16 @@ class HomeChronicleLlmGovernor:
             if isinstance(self._config.get(CONF_TRACKED_ENTITIES), dict)
             else {}
         )
-        cast_members = (
+        manual_cast = (
             list(self._config.get(CONF_CAST_MEMBERS))
             if isinstance(self._config.get(CONF_CAST_MEMBERS), list)
             else []
+        )
+        auto_cast = bool(
+            self._config.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
+        )
+        cast_members = resolve_effective_cast_members(
+            tracked, manual_cast, auto_cast=auto_cast
         )
         person_privacy = (
             dict(self._config.get(CONF_PERSON_PRIVACY))
@@ -717,7 +756,8 @@ class HomeChronicleLlmGovernor:
         _, voice_desc = self._persona_voice_instruction()
 
         prompt = (
-            "Design up to 3 playful household RPG quests as strict JSON `{\"quests\": [...]}` "
+            "Design up to 3 playful household RPG quests as strict JSON "
+            '`{"quests": [{"title": "...", "flavor": "...", "how_to_complete": "clear 1-sentence instruction naming the device and action", "xp": 150, "rarity": "uncommon", "rule": {...}}]}` '
             f"using voice `{voice_desc}`, ONLY referencing entity IDs in "
             f"{json.dumps(tracked)} and ONLY rule primitives in "
             f"{json.dumps(sorted(SUPPORTED_RULE_PRIMITIVES))}. "

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .config_flow import merge_entry_config
 from .const import (
+    CONF_AUTO_CAST_APPLIANCES,
     CONF_BATCH_WINDOW_SEC,
     CONF_CAST_MEMBERS,
     CONF_CHRONICLE_CHIME_IN,
@@ -25,10 +27,17 @@ from .const import (
     CONF_QUIET_HOURS_END,
     CONF_QUIET_HOURS_START,
     CONF_TRACKED_ENTITIES,
+    DEFAULT_AUTO_CAST_APPLIANCES,
     DOMAIN,
     VERSION,
 )
 from .storage import HomeChronicleStoreManager
+
+TO_REDACT: set[str] = {
+    CONF_CUSTOM_PERSONA_PROMPT,
+    CONF_NOTIFY_TARGET,
+    "custom_persona_prompt",
+}
 
 
 async def async_get_config_entry_diagnostics(
@@ -36,8 +45,11 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return redacted state summary, budget counters, and active rules (no private prompts)."""
     cfg = merge_entry_config(entry)
+    runtime = getattr(entry, "runtime_data", None)
     domain_data = hass.data.get(DOMAIN) or {}
-    store: HomeChronicleStoreManager | None = domain_data.get("manager")
+    store: HomeChronicleStoreManager | None = (
+        getattr(runtime, "manager", None) or domain_data.get("manager")
+    )
 
     tracked = cfg.get(CONF_TRACKED_ENTITIES)
     tracked_count = len(tracked) if isinstance(tracked, dict) else 0
@@ -102,16 +114,15 @@ async def async_get_config_entry_diagnostics(
             "almanac_days_recorded": len(store.almanac.get("days", {})),
         }
 
-    return {
+    raw_prompt = str(cfg.get(CONF_CUSTOM_PERSONA_PROMPT) or "")
+    payload = {
         "version": VERSION,
         "config_summary": {
             "operating_mode": cfg.get(CONF_OPERATING_MODE),
             "has_conversation_agent": bool(cfg.get(CONF_CONVERSATION_AGENT_ID)),
             "narrator_persona": cfg.get(CONF_NARRATOR_PERSONA),
-            "custom_persona_prompt_configured": bool(
-                cfg.get(CONF_CUSTOM_PERSONA_PROMPT)
-            ),
-            "custom_persona_prompt": "**REDACTED**",
+            "custom_persona_prompt_configured": bool(raw_prompt),
+            "custom_persona_prompt": raw_prompt or "not_configured",
             "quiet_hours_start": cfg.get(CONF_QUIET_HOURS_START),
             "quiet_hours_end": cfg.get(CONF_QUIET_HOURS_END),
             "has_notify_target": bool(cfg.get(CONF_NOTIFY_TARGET)),
@@ -119,6 +130,9 @@ async def async_get_config_entry_diagnostics(
             "tracked_domains": tracked_domains,
             "person_privacy_tier_counts": tier_counts,
             "cast_members_count": cast_count,
+            "auto_cast_appliances": bool(
+                cfg.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
+            ),
             "chronicle_chime_in": cfg.get(CONF_CHRONICLE_CHIME_IN),
             "daily_llm_cap": cfg.get(CONF_DAILY_LLM_CAP),
             "global_banter_cooldown_min": cfg.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN),
@@ -128,3 +142,4 @@ async def async_get_config_entry_diagnostics(
         },
         "state_summary": state_summary,
     }
+    return async_redact_data(payload, TO_REDACT)

@@ -1,6 +1,6 @@
 /*!
  * HomeChronicle (home-chronicle)
- * @version 1.0.0
+ * @version 1.0.1
  * @author neural-tinker
  * @license MIT
  * Copyright (c) 2026 neural-tinker
@@ -10,9 +10,9 @@
 const CARD_TAG = "home-chronicle";
 const EDITOR_TAG = `${CARD_TAG}-editor`;
 const CARD_TITLE = "HomeChronicle";
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
 const CARD_DESCRIPTION =
-  "Household RPG streaks, achievements, On This Day almanac, and Appliance Group Chat.";
+  "Household RPG Spark Quests, streaks, On This Day almanac, and Appliance House Chat.";
 const DOMAIN = "home_chronicle";
 const CARD_PREFIX = "home_chronicle";
 const STORAGE_PREFIX = CARD_TAG.replace(/-/g, "_");
@@ -33,9 +33,10 @@ const DEFAULT_CONFIG = Object.freeze({
   hide_roasts: false,
   show_streaks: true,
   show_budget_badge: true,
+  show_setup_banner: true,
   max_chat_messages: 20,
   height_mode: "auto",
-  card_height: 520,
+  card_height: 660,
 });
 
 const EDITOR_SCHEMA = Object.freeze([
@@ -60,14 +61,14 @@ const EDITOR_SCHEMA = Object.freeze([
     label: "Default View Tab",
     type: "select",
     options: [
-      { value: "chronicle", label: "Chronicle (Streaks & Active Quests)" },
-      { value: "chat", label: "Appliance Group Chat" },
-      { value: "almanac", label: "Almanac & Unlocked Achievements" },
+      { value: "chronicle", label: "Chronicle (Streaks & Spark Quests)" },
+      { value: "chat", label: "House Chat & Appliance Cast" },
+      { value: "almanac", label: "Almanac & Unlocked Trophies" },
     ],
   },
   {
     key: "hide_roasts",
-    label: "Filter Roast Messages (Shared Dashboard)",
+    label: "Filter Playful Roast Quips (Shared Dashboard)",
     type: "boolean",
   },
   {
@@ -77,12 +78,17 @@ const EDITOR_SCHEMA = Object.freeze([
   },
   {
     key: "show_budget_badge",
-    label: "Show Mode & LLM Budget Pill",
+    label: "Show Storyteller Mode & Budget Pills",
+    type: "boolean",
+  },
+  {
+    key: "show_setup_banner",
+    label: "Show Quick-Start & AI Setup Guide Banner",
     type: "boolean",
   },
   {
     key: "max_chat_messages",
-    label: "Visible Group Chat Messages",
+    label: "Visible House Chat Messages",
     type: "range",
     min: 5,
     max: 50,
@@ -120,7 +126,7 @@ const USER_SPECIFIC_KEYS = Object.freeze(
 const HAS_USER_SPECIFIC_SETTINGS = USER_SPECIFIC_KEYS.size > 0;
 
 const PERSONA_DISPLAY = Object.freeze({
-  off: "Off",
+  off: "Off (Muted)",
   home_narrator: "Home Narrator",
   victorian_butler: "Victorian Butler",
   ship_ai: "Starship AI",
@@ -129,16 +135,95 @@ const PERSONA_DISPLAY = Object.freeze({
   custom: "Custom Persona",
 });
 
+const FULL_PERSONA_OPTIONS = Object.freeze([
+  { value: "home_narrator", label: "Home Narrator (Warm RPG Keeper)" },
+  { value: "victorian_butler", label: "Victorian Butler (Polite & Poised)" },
+  { value: "ship_ai", label: "Starship AI (Orbital Telemetry)" },
+  { value: "noir_detective", label: "Noir Detective (1940s Private Eye)" },
+  { value: "sarcastic_roommate", label: "Sarcastic Roommate (Affectionate Wit)" },
+  { value: "custom", label: "Custom Persona Prompt" },
+  { value: "off", label: "Off (Mute Narration)" },
+]);
+
+const LITE_PERSONA_OPTIONS = Object.freeze([
+  { value: "home_narrator", label: "Home Narrator (Built-in Local Voice)" },
+  { value: "off", label: "Off (Mute Narration)" },
+]);
+
 const FALLBACK_DEMO_STATE = Object.freeze({
   revision: 1,
   house: {
     name: "Home",
     operating_mode: "lite",
+    conversation_agent_id: null,
     narrator_persona: "home_narrator",
     xp: 120,
     level: 1,
     xp_to_next_level: 130,
     title: "Humble Hearth",
+    tracked_count: 3,
+    cast_count: 3,
+    spark_pulse_ready: true,
+  },
+  setup: {
+    operating_mode: "lite",
+    conversation_agent_id: "",
+    available_agents: [
+      {
+        id: "conversation.home_assistant",
+        name: "Home Assistant Assist",
+        kind: "built_in",
+        hint: "Default Home Assistant Assist Pipeline",
+      },
+    ],
+    narrator_persona: "home_narrator",
+    custom_persona_prompt: "",
+    auto_cast_appliances: true,
+    tracked_devices: [
+      {
+        entity_id: "binary_sensor.front_door",
+        alias: "Front Door",
+        state: "off",
+        icon: "mdi:door-closed",
+      },
+      {
+        entity_id: "lock.front_lock",
+        alias: "Front Lock",
+        state: "locked",
+        icon: "mdi:lock-outline",
+      },
+      {
+        entity_id: "climate.living_room",
+        alias: "Living Room",
+        state: "heat",
+        icon: "mdi:thermostat",
+      },
+    ],
+    selectable_entities: [],
+    cast_members: [
+      {
+        entity_id: "binary_sensor.front_door",
+        name: "Front Door",
+        role: "Threshold Warden",
+        avatar: "mdi:door-open",
+        accent_color: "#5e35b1",
+      },
+      {
+        entity_id: "lock.front_lock",
+        name: "Front Lock",
+        role: "Keymaster",
+        avatar: "mdi:shield-lock-outline",
+        accent_color: "#43a047",
+      },
+      {
+        entity_id: "climate.living_room",
+        name: "Living Room",
+        role: "Hearth Keeper",
+        avatar: "mdi:thermostat",
+        accent_color: "#fb8c00",
+      },
+    ],
+    setup_banner_dismissed: false,
   },
   budget: {
     daily_cap: 20,
@@ -152,40 +237,93 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       id: "secure_threshold",
       title: "Sealed Thresholds",
       description: "No exterior door or garage left open longer than 15 minutes.",
+      how_to_complete: "Keep tracked doors & garage closed (never open > 15 min) until midnight.",
+      status_label: "Safe Today (+1d at 00:00)",
+      status_tone: "success",
       type: "avoidance",
       current: 2,
       best: 5,
       violated_today: false,
+      matched_devices: [
+        {
+          entity_id: "binary_sensor.front_door",
+          alias: "Front Door",
+          state: "off",
+          icon: "mdi:door-closed",
+        },
+      ],
     },
     morning_ritual: {
       id: "morning_ritual",
       title: "Morning Spark",
       description: "Morning household activity recorded between 05:30 and 10:30.",
+      how_to_complete: "Trigger any tracked door, light, climate, media, or sensor between 05:30 and 10:30.",
+      status_label: "Done Today",
+      status_tone: "success",
       type: "habit",
       current: 3,
       best: 4,
       completed_today: true,
+      matched_devices: [
+        {
+          entity_id: "binary_sensor.front_door",
+          alias: "Front Door",
+          state: "off",
+          icon: "mdi:door-closed",
+        },
+      ],
     },
   },
   quests: {
     active: [
       {
+        id: "core_first_spark",
+        source: "core",
+        title: "First Spark Check-In",
+        flavor: "Wake up the household ledger with a quick live check-in or device action.",
+        how_to_complete: "Tap the Spark Pulse wand in the toolbar, or trigger any tracked home device once.",
+        xp: 75,
+        rarity: "common",
+        is_completable: true,
+        progress: { current: 0, target: 1 },
+        progress_pct: 0,
+        progress_label: "Ready · Tap Spark Pulse",
+        matched_devices: [],
+      },
+      {
         id: "core_portal_patrol",
         source: "core",
         title: "Portal Patrol",
-        flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
+        flavor: "Footsteps and fresh air keep the manor lively.",
+        how_to_complete: "Open or close Front Door 3 times within 60 min.",
         xp: 100,
         rarity: "common",
+        is_completable: true,
         progress: { current: 1, target: 3 },
+        progress_pct: 33,
+        progress_label: "1 / 3 events · 60 min window",
+        matched_devices: [
+          {
+            entity_id: "binary_sensor.front_door",
+            alias: "Front Door",
+            state: "off",
+            icon: "mdi:door-closed",
+          },
+        ],
       },
       {
         id: "core_keeper_of_keys",
         source: "core",
         title: "Three-Night Watch",
-        flavor: "Maintain any household habit or avoidance streak for 3 consecutive days.",
+        flavor: "Steady daily habits turn a house into a stronghold.",
+        how_to_complete: "Reach 3 consecutive days on any household streak (rolls over at midnight).",
         xp: 250,
         rarity: "epic",
+        is_completable: true,
         progress: { current: 2, target: 3 },
+        progress_pct: 67,
+        progress_label: "2 / 3 streak days",
+        matched_devices: [],
       },
     ],
     unlocked: [
@@ -209,7 +347,7 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       avatar: "mdi:book-open-page-variant-outline",
       accent_color: "",
       message:
-        "The ledger lies open. Passive household streaks and domain quests are recording locally.",
+        "Welcome to HomeChronicle! Tap Spark Pulse for +75 XP, tap any quest to inspect matching devices, or open AI Setup anytime.",
       ts: "Today",
       is_roast: false,
       dismissed: false,
@@ -494,11 +632,23 @@ function resolveAssetUrl(relativePath, hass = null) {
 
 function createIcon(mdiName, ariaHidden = true) {
   const icon = document.createElement("ha-icon");
-  icon.setAttribute("icon", mdiName);
+  icon.setAttribute("icon", String(mdiName || "mdi:star-four-points-outline"));
   if (ariaHidden) {
     icon.setAttribute("aria-hidden", "true");
   }
   return icon;
+}
+
+function isClickOutsideDialogBox(event, dialogEl) {
+  if (!dialogEl || event.target !== dialogEl) return false;
+  const rect = dialogEl.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const inside =
+    rect.top <= event.clientY &&
+    event.clientY <= rect.top + rect.height &&
+    rect.left <= event.clientX &&
+    event.clientX <= rect.left + rect.width;
+  return !inside;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1046,9 +1196,27 @@ class HomeChronicleCard extends HTMLElement {
     this._activeTab = "chronicle";
     this._userSelectedTab = false;
     this._statusBannerText = "";
+    this._statusBannerTone = "info";
     this._statusBannerTimer = null;
+    this._inspectedItem = null; // { kind: "quest" | "streak", id: string }
+    this._localBannerDismissed = false;
+    this._setupSubmitting = false;
+    this._lastRenderedStateSig = "";
+    this._pendingAdminLockValue = null;
+    this._pointerInteracting = false;
+    this._pendingSubscribedRender = false;
 
     this._boundWindowResize = () => this._handleViewportEnvironmentChange();
+    this._boundWindowPointerEnd = () => {
+      if (!this._pointerInteracting) return;
+      this._pointerInteracting = false;
+      if (this._pendingSubscribedRender) {
+        this._pendingSubscribedRender = false;
+        if (this.isConnected && !this._pickerPreviewMode) {
+          this._renderContent();
+        }
+      }
+    };
     this._resolveAssetUrl = (relPath) => resolveAssetUrl(relPath, this._hass);
   }
 
@@ -1059,6 +1227,21 @@ class HomeChronicleCard extends HTMLElement {
   _resolveEffectiveAdminLock(cardId, inEditDialog = false) {
     if (inEditDialog) {
       return Boolean(this._baseConfig?.admin_lock ?? DEFAULT_CONFIG.admin_lock);
+    }
+    if (
+      typeof this._pendingAdminLockValue === "boolean" &&
+      cardId !== "__forge_admin_lock_probe"
+    ) {
+      return this._pendingAdminLockValue;
+    }
+    const remoteGlobal = this._chronicleState?.global_settings;
+    if (
+      cardId !== "__forge_admin_lock_probe" &&
+      remoteGlobal &&
+      remoteGlobal.admin_lock_overridden === true &&
+      typeof remoteGlobal.admin_lock === "boolean"
+    ) {
+      return Boolean(remoteGlobal.admin_lock);
     }
     const lockEnv = readLocalAdminLockOverride(cardId, this._baseSig);
     if (lockEnv) {
@@ -1218,6 +1401,7 @@ class HomeChronicleCard extends HTMLElement {
         this._applyConfigToView();
       } else {
         this._syncAdminLockUi();
+        this._renderContent();
       }
       this._hydrateUserConfigFromHass();
       this._teardownBackendSubscription();
@@ -1271,6 +1455,8 @@ class HomeChronicleCard extends HTMLElement {
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", this._boundWindowResize, { passive: true });
+      window.addEventListener("pointerup", this._boundWindowPointerEnd, { passive: true });
+      window.addEventListener("pointercancel", this._boundWindowPointerEnd, { passive: true });
       window.requestAnimationFrame(() => {
         if (this.isConnected && !this._pickerPreviewMode) {
           this._handleViewportEnvironmentChange();
@@ -1287,9 +1473,18 @@ class HomeChronicleCard extends HTMLElement {
 
   disconnectedCallback() {
     this._pendingHaptics.clear();
+    this._pointerInteracting = false;
+    this._pendingSubscribedRender = false;
     this._teardownBackendSubscription();
+    for (const dlg of this.shadowRoot?.querySelectorAll("dialog[open]") || []) {
+      try {
+        dlg.close();
+      } catch (_) {}
+    }
     if (typeof window !== "undefined") {
       window.removeEventListener("resize", this._boundWindowResize);
+      window.removeEventListener("pointerup", this._boundWindowPointerEnd);
+      window.removeEventListener("pointercancel", this._boundWindowPointerEnd);
     }
     if (this._postLayoutTimer) {
       clearTimeout(this._postLayoutTimer);
@@ -1307,6 +1502,160 @@ class HomeChronicleCard extends HTMLElement {
   }
 
   /* -------------------- Backend WebSocket Synchronization ------------------ */
+
+  _applyRemoteGlobalAdminLock() {
+    const inEditDialog = this._editPreview || this._isInsideEditDialog();
+    const cardId = this._config?.card_id || "default";
+    if (inEditDialog || cardId === "__forge_admin_lock_probe") {
+      return;
+    }
+    if (typeof this._pendingAdminLockValue === "boolean") {
+      return;
+    }
+    const remoteGlobal = this._chronicleState?.global_settings;
+    if (
+      !remoteGlobal ||
+      remoteGlobal.admin_lock_overridden !== true ||
+      typeof remoteGlobal.admin_lock !== "boolean"
+    ) {
+      return;
+    }
+    const nextLock = Boolean(remoteGlobal.admin_lock);
+    const isAdmin = this._isCurrentUserAdmin();
+    if (Boolean(this._config?.admin_lock) === nextLock) {
+      return;
+    }
+    if (nextLock && !isAdmin) {
+      const localEnv = readLocalConfigOverride(cardId, this._baseSig);
+      const safeOverride = sanitizeOverrideForCaller(localEnv?.config || {}, true, false);
+      this._config = {
+        ...deepClone(this._baseConfig || DEFAULT_CONFIG),
+        ...safeOverride,
+        admin_lock: true,
+        type: `custom:${CARD_TAG}`,
+        card_id: cardId,
+      };
+    } else {
+      this._config = {
+        ...deepClone(this._config),
+        admin_lock: nextLock,
+      };
+    }
+    this._syncAdminLockUi();
+  }
+
+  _computeVisibleRenderSignature(state) {
+    const house = state?.house || {};
+    const setup = state?.setup || {};
+    const budget = state?.budget || {};
+    const streaksMap = state?.streaks || {};
+    const activeQuests = Array.isArray(state?.quests?.active) ? state.quests.active : [];
+    const unlockedQuests = Array.isArray(state?.quests?.unlocked) ? state.quests.unlocked : [];
+    const rawChat = Array.isArray(state?.group_chat) ? state.group_chat : [];
+    const hideRoasts = Boolean(this._config?.hide_roasts);
+    const maxChat = Math.max(5, Math.min(50, Number(this._config?.max_chat_messages) || 20));
+    const visibleChat = rawChat
+      .filter((m) => m && !m.dismissed && (!hideRoasts || !m.is_roast))
+      .slice(-maxChat);
+    const almanacToday = Array.isArray(state?.almanac_today) ? state.almanac_today : [];
+    const detailDlg = this.shadowRoot?.querySelector('[data-role="detail-modal"]');
+    const openInsp =
+      detailDlg && detailDlg.open && this._inspectedItem
+        ? `${this._inspectedItem.kind}:${this._inspectedItem.id}`
+        : "";
+
+    const proj = {
+      tab: this._activeTab,
+      banner: `${this._statusBannerTone}:${this._statusBannerText}`,
+      dismissed: Boolean(this._localBannerDismissed || setup.setup_banner_dismissed),
+      isAdmin: this._isCurrentUserAdmin(),
+      cfgSig: computeConfigSignature(this._config),
+      openInsp,
+      rev: Number(state?.revision) || 0,
+      house: {
+        n: house.name,
+        m: house.operating_mode,
+        a: house.conversation_agent_id,
+        p: house.narrator_persona,
+        x: house.xp,
+        l: house.level,
+        nx: house.xp_to_next_level,
+        t: house.title,
+        tc: house.tracked_count,
+        sp: house.spark_pulse_ready,
+      },
+      budget: {
+        r: budget.remaining,
+        c: budget.daily_cap,
+        pr: budget.in_priority_reserve,
+      },
+      chatCount: visibleChat.length,
+      almanacCount: almanacToday.length,
+      unlockedCount: unlockedQuests.length,
+      latestUnlockId: unlockedQuests.length
+        ? unlockedQuests[unlockedQuests.length - 1]?.id
+        : "",
+    };
+
+    if (this._activeTab === "chronicle" || openInsp) {
+      proj.streaks = Object.values(streaksMap)
+        .filter((s) => s && typeof s === "object")
+        .map((s) => [
+          s.id,
+          s.current,
+          s.best,
+          s.violated_today,
+          s.completed_today,
+          s.status_label,
+          s.status_tone,
+          s.last_broken_reason,
+          openInsp.startsWith("streak:")
+            ? (s.matched_devices || []).map((d) => `${d.entity_id}:${d.state}`)
+            : "",
+        ]);
+      proj.quests = activeQuests.map((q) => [
+        q.id,
+        q.title,
+        q.xp,
+        q.rarity,
+        q.how_to_complete,
+        q.progress_pct,
+        q.progress_label,
+        (q.matched_devices || []).slice(0, openInsp ? 8 : 3).map((d) => `${d.entity_id}:${d.alias}:${d.state}`),
+      ]);
+    }
+    if (this._activeTab === "chat") {
+      proj.cast = (setup.cast_members || []).map((c) => `${c.entity_id}:${c.name}:${c.role}`);
+      proj.chat = visibleChat.map((m) => `${m.id}:${m.message}`);
+    }
+    if (this._activeTab === "almanac") {
+      proj.almanac = almanacToday.map((a) => `${a.year}:${JSON.stringify(a.highlights || {})}`);
+      proj.unlocked = unlockedQuests.map((u) => `${u.id}:${u.unlocked_at}`);
+      proj.recap = state?.weekly_recap?.summary || "";
+    }
+    return JSON.stringify(proj);
+  }
+
+  _handleIncomingBackendState(snapshot, { forceRender = false } = {}) {
+    if (!snapshot || typeof snapshot !== "object" || !snapshot.house) {
+      return;
+    }
+    this._backendHydrated = true;
+    this._chronicleState = snapshot;
+    this._applyRemoteGlobalAdminLock();
+    if (!this.isConnected || this._pickerPreviewMode) {
+      return;
+    }
+    const nextSig = this._computeVisibleRenderSignature(snapshot);
+    if (!forceRender && this._lastRenderedStateSig && nextSig === this._lastRenderedStateSig) {
+      return;
+    }
+    if (!forceRender && this._pointerInteracting) {
+      this._pendingSubscribedRender = true;
+      return;
+    }
+    this._renderContent();
+  }
 
   _teardownBackendSubscription() {
     if (this._wsUnsub) {
@@ -1341,13 +1690,7 @@ class HomeChronicleCard extends HTMLElement {
         })
       )
         .then((snapshot) => {
-          if (snapshot && typeof snapshot === "object" && snapshot.house) {
-            this._backendHydrated = true;
-            this._chronicleState = snapshot;
-            if (this.isConnected && !this._pickerPreviewMode) {
-              this._renderContent();
-            }
-          }
+          this._handleIncomingBackendState(snapshot);
         })
         .catch(() => {});
     }
@@ -1362,13 +1705,7 @@ class HomeChronicleCard extends HTMLElement {
       Promise.resolve(
         this._hass.connection.subscribeMessage(
           (eventState) => {
-            if (eventState && typeof eventState === "object" && eventState.house) {
-              this._backendHydrated = true;
-              this._chronicleState = eventState;
-              if (this.isConnected && !this._pickerPreviewMode) {
-                this._renderContent();
-              }
-            }
+            this._handleIncomingBackendState(eventState);
           },
           {
             type: `${DOMAIN}/subscribe`,
@@ -1392,6 +1729,33 @@ class HomeChronicleCard extends HTMLElement {
     }
   }
 
+  _discoverClientConversationAgents() {
+    const out = [];
+    const states = this._hass?.states || {};
+    for (const [entId, st] of Object.entries(states)) {
+      if (!entId.startsWith("conversation.")) continue;
+      const fn = String(st?.attributes?.friendly_name || entId).trim();
+      const isBuiltin = entId === "conversation.home_assistant";
+      out.push({
+        id: entId,
+        name: fn,
+        kind: isBuiltin ? "built_in" : "llm",
+        hint: isBuiltin
+          ? "Default Home Assistant Assist Pipeline"
+          : "Local / Cloud LLM Conversation Agent",
+      });
+    }
+    if (out.length === 0) {
+      out.push({
+        id: "conversation.home_assistant",
+        name: "Home Assistant Assist",
+        kind: "built_in",
+        hint: "Default Home Assistant Assist Pipeline",
+      });
+    }
+    return out;
+  }
+
   _resolveEffectiveState() {
     if (this._chronicleState && typeof this._chronicleState === "object") {
       return this._chronicleState;
@@ -1407,11 +1771,14 @@ class HomeChronicleCard extends HTMLElement {
       base.house.xp = Number(lvlSensor.attributes?.xp) || 0;
       base.house.xp_to_next_level = Number(lvlSensor.attributes?.xp_to_next_level) || 250;
       base.house.title = String(lvlSensor.attributes?.title || "Humble Hearth");
+      base.setup.available_agents = this._discoverClientConversationAgents();
       if (personaSelect && personaSelect.state) {
         base.house.narrator_persona = String(personaSelect.state);
+        base.setup.narrator_persona = String(personaSelect.state);
       }
       if (budgetSensor) {
         base.house.operating_mode = String(budgetSensor.attributes?.operating_mode || "lite");
+        base.setup.operating_mode = base.house.operating_mode;
         base.budget.remaining = Number(budgetSensor.state) || 0;
         base.budget.daily_cap = Number(budgetSensor.attributes?.daily_cap) || 20;
         base.budget.llm_calls_used = Number(budgetSensor.attributes?.calls_used) || 0;
@@ -1438,7 +1805,7 @@ class HomeChronicleCard extends HTMLElement {
   async _invokeBackendAction(action, payload = {}, pendingHapticKey = null) {
     if (!this._hass || typeof this._hass.callWS !== "function") {
       this._haptic("failure");
-      return;
+      return null;
     }
     if (pendingHapticKey) {
       this._expectHapticConfirmation(pendingHapticKey);
@@ -1451,24 +1818,25 @@ class HomeChronicleCard extends HTMLElement {
         op_id: `${action}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       });
       if (res && res.state && res.state.house) {
-        this._backendHydrated = true;
-        this._chronicleState = res.state;
-        this._renderContent();
+        this._handleIncomingBackendState(res.state, { forceRender: true });
       }
       if (pendingHapticKey) {
         this._confirmPendingHaptic(pendingHapticKey, "success");
       }
+      return res;
     } catch (err) {
       if (pendingHapticKey) {
         this._pendingHaptics.delete(pendingHapticKey);
       }
       this._haptic("failure");
-      this._showTransientBanner(String(err?.message || "Action unavailable"));
+      this._showTransientBanner(String(err?.message || "Action unavailable"), "warn");
+      return null;
     }
   }
 
-  _showTransientBanner(text) {
+  _showTransientBanner(text, tone = "info") {
     this._statusBannerText = String(text || "");
+    this._statusBannerTone = tone;
     if (this._statusBannerTimer) {
       clearTimeout(this._statusBannerTimer);
     }
@@ -1479,7 +1847,7 @@ class HomeChronicleCard extends HTMLElement {
       if (this.isConnected && !this._pickerPreviewMode) {
         this._renderContent();
       }
-    }, 3500);
+    }, 3800);
   }
 
   /* -------------- Card Picker, Panel & Google Cast Helpers ----------------- */
@@ -1582,6 +1950,14 @@ class HomeChronicleCard extends HTMLElement {
       return;
     }
 
+    // Skip soft-keyboard resize collapse when drawer or top-layer modal holds focus
+    const activeOverlayFocus = this.shadowRoot?.querySelector(
+      '.settings-drawer[data-open="true"]:focus-within, dialog[open]:focus-within'
+    );
+    if (activeOverlayFocus && viewport.style.height) {
+      return;
+    }
+
     viewport.style.height = "";
 
     if (this.isConnected && typeof window !== "undefined" && window.innerHeight > 0) {
@@ -1665,6 +2041,692 @@ class HomeChronicleCard extends HTMLElement {
     return false;
   }
 
+  /* ----------------------- Top-Layer `<dialog>` Modals --------------------- */
+
+  _closeOverflowMenu(dialogEl) {
+    if (!dialogEl) return;
+    const menu = dialogEl.querySelector('[data-role="modal-overflow-menu"]');
+    const trigger = dialogEl.querySelector('[data-modal-action="overflow"]');
+    if (menu) menu.hidden = true;
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  }
+
+  _openModalDialog(dialogEl) {
+    if (!dialogEl || dialogEl.open) return;
+    this._closeOverflowMenu(dialogEl);
+    if (typeof dialogEl.showModal === "function") {
+      dialogEl.showModal();
+    } else {
+      dialogEl.setAttribute("open", "");
+    }
+  }
+
+  _openInspectorModal(kind, itemId) {
+    this._inspectedItem = { kind, id: String(itemId || "") };
+    this._populateInspectorModal();
+    const dlg = this.shadowRoot?.querySelector('[data-role="detail-modal"]');
+    this._openModalDialog(dlg);
+  }
+
+  _populateInspectorModal() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="detail-modal"]');
+    if (!dlg || !this._inspectedItem) return;
+
+    const state = this._resolveEffectiveState();
+    const { kind, id } = this._inspectedItem;
+    const titleEl = dlg.querySelector('[data-role="detail-modal-title"]');
+    const bodyEl = dlg.querySelector('[data-role="detail-modal-body"]');
+    const deleteMenuRow = dlg.querySelector('[data-menu-action="delete"]');
+    const deleteDivider = dlg.querySelector('[data-role="delete-menu-divider"]');
+    if (!titleEl || !bodyEl) return;
+
+    bodyEl.replaceChildren();
+
+    let item = null;
+    if (kind === "quest") {
+      const active = Array.isArray(state.quests?.active) ? state.quests.active : [];
+      item = active.find((q) => String(q?.id) === id) || null;
+    } else {
+      const streaks = state.streaks || {};
+      item = streaks[id] || Object.values(streaks).find((s) => String(s?.id) === id) || null;
+    }
+
+    if (!item) {
+      titleEl.textContent = "Completed!";
+      const doneNote = document.createElement("div");
+      doneNote.className = "inspector-callout";
+      doneNote.textContent = "This chronicle milestone has been completed or refreshed.";
+      bodyEl.appendChild(doneNote);
+      if (deleteMenuRow) deleteMenuRow.hidden = true;
+      if (deleteDivider) deleteDivider.hidden = true;
+      return;
+    }
+
+    const canDismissQuest = kind === "quest" && item.source === "llm" && Boolean(item.id);
+    if (deleteMenuRow) deleteMenuRow.hidden = !canDismissQuest;
+    if (deleteDivider) deleteDivider.hidden = !canDismissQuest;
+
+    titleEl.textContent = String(item.title || (kind === "quest" ? "Spark Quest" : "Household Streak"));
+
+    // Top summary pills
+    const metaRow = document.createElement("div");
+    metaRow.className = "inspector-meta-row";
+
+    if (kind === "quest") {
+      const rarity = String(item.rarity || "common").toLowerCase();
+      const rarityPill = document.createElement("span");
+      rarityPill.className = "rarity-pill";
+      rarityPill.dataset.rarity = rarity;
+      rarityPill.textContent = rarity;
+
+      const xpPill = document.createElement("span");
+      xpPill.className = "xp-pill";
+      xpPill.textContent = `+${Number(item.xp) || 100} XP`;
+
+      const srcPill = document.createElement("span");
+      srcPill.className = "meta-pill";
+      srcPill.textContent = item.source === "llm" ? "AI Quest" : "Spark Quest";
+      metaRow.append(rarityPill, xpPill, srcPill);
+    } else {
+      const typePill = document.createElement("span");
+      typePill.className = "meta-pill";
+      typePill.textContent =
+        item.type === "avoidance" ? "Daily Guard Streak" : "Daily Habit Streak";
+
+      const countPill = document.createElement("span");
+      countPill.className = "xp-pill";
+      countPill.textContent = `${Number(item.current) || 0}d · Best ${Number(item.best) || 0}d`;
+
+      const statusPill = document.createElement("span");
+      statusPill.className = "streak-status-pill";
+      statusPill.dataset.tone = String(item.status_tone || "idle");
+      statusPill.textContent = String(item.status_label || "Active");
+
+      metaRow.append(typePill, countPill, statusPill);
+    }
+    bodyEl.appendChild(metaRow);
+
+    if (item.flavor || item.description) {
+      const flavorP = document.createElement("p");
+      flavorP.className = "inspector-flavor";
+      flavorP.textContent = String(item.flavor || item.description || "");
+      bodyEl.appendChild(flavorP);
+    }
+
+    // How-to-Complete Checklist Box
+    const howBox = document.createElement("section");
+    howBox.className = "inspector-section";
+    const howHeading = document.createElement("h2");
+    howHeading.className = "inspector-heading";
+    howHeading.textContent = "What Is Needed to Complete It";
+    howBox.appendChild(howHeading);
+
+    const stepList = document.createElement("ol");
+    stepList.className = "inspector-steps";
+    const steps =
+      Array.isArray(item.steps) && item.steps.length > 0
+        ? item.steps
+        : [
+            `How to complete: ${String(item.how_to_complete || item.description || item.flavor || "")}`,
+          ];
+    for (const sText of steps) {
+      const li = document.createElement("li");
+      li.textContent = String(sText);
+      stepList.appendChild(li);
+    }
+    howBox.appendChild(stepList);
+
+    if (kind === "quest") {
+      const pct = Math.min(
+        100,
+        Math.max(
+          0,
+          Number.isFinite(Number(item.progress_pct))
+            ? Number(item.progress_pct)
+            : Math.round(
+                ((Number(item.progress?.current) || 0) /
+                  Math.max(1, Number(item.progress?.target) || 1)) *
+                  100
+              )
+        )
+      );
+      const progRow = document.createElement("div");
+      progRow.className = "quest-progress-row";
+      const progBar = document.createElement("div");
+      progBar.className = "quest-progress-bar";
+      const progFill = document.createElement("div");
+      progFill.className = "quest-progress-fill";
+      progFill.style.width = `${pct}%`;
+      progBar.appendChild(progFill);
+      const progLbl = document.createElement("span");
+      progLbl.className = "quest-progress-label";
+      progLbl.textContent = String(
+        item.progress_label ||
+          `${Number(item.progress?.current) || 0} / ${Math.max(1, Number(item.progress?.target) || 1)}`
+      );
+      progRow.append(progBar, progLbl);
+      howBox.appendChild(progRow);
+    }
+    bodyEl.appendChild(howBox);
+
+    // Quick Spark Pulse CTA if this is the starter check-in quest
+    if (kind === "quest" && (item.id === "core_first_spark" || item.rule?.allow_spark_pulse)) {
+      const pulseCta = document.createElement("button");
+      pulseCta.type = "button";
+      pulseCta.className = "inspector-cta-btn";
+      pulseCta.dataset.focusKey = "insp-pulse";
+      const lbl = document.createElement("span");
+      lbl.textContent = "Complete Now with Spark Pulse (+75 XP)";
+      pulseCta.append(createIcon("mdi:auto-fix"), lbl);
+      pulseCta.addEventListener("click", async () => {
+        await this._invokeBackendAction("spark_pulse", {}, "spark_pulse");
+        dlg.close();
+        this._showTransientBanner("First Spark Check-In unlocked! (+75 XP)", "success");
+      });
+      bodyEl.appendChild(pulseCta);
+    }
+
+    // Eligible Home Devices section
+    const devSection = document.createElement("section");
+    devSection.className = "inspector-section";
+    const devHeading = document.createElement("h2");
+    devHeading.className = "inspector-heading";
+    devHeading.textContent = "Matching Watched Devices in Your Home";
+    devSection.appendChild(devHeading);
+
+    const matched = Array.isArray(item.matched_devices) ? item.matched_devices : [];
+    if (matched.length > 0) {
+      const devList = document.createElement("div");
+      devList.className = "device-chip-grid";
+      for (const dev of matched) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "device-state-chip";
+        chip.dataset.haptic = "light";
+        chip.dataset.focusKey = `insp-dev:${String(dev.entity_id)}`;
+        chip.title = `Inspect ${String(dev.alias || dev.entity_id)}`;
+        chip.setAttribute(
+          "aria-label",
+          `Inspect ${String(dev.alias || dev.entity_id)} (${String(dev.state || "unknown")})`
+        );
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "device-chip-name";
+        nameSpan.textContent = String(dev.alias || dev.entity_id);
+        const stateSpan = document.createElement("span");
+        stateSpan.className = "device-chip-val";
+        stateSpan.textContent = String(dev.state || "unknown");
+        chip.append(createIcon(dev.icon || "mdi:cube-outline"), nameSpan, stateSpan);
+        chip.addEventListener("click", () => {
+          dlg.close();
+          dispatchHaMoreInfo(this, String(dev.entity_id));
+        });
+        devList.appendChild(chip);
+      }
+      devSection.appendChild(devList);
+    } else {
+      const helper = document.createElement("div");
+      helper.className = "inspector-callout";
+      helper.textContent =
+        kind === "quest" && item.rule?.primitive === "streak_days"
+          ? "Progress advances automatically whenever any household Habit or Guard streak increments at midnight."
+          : "No specific device is needed for Spark Pulse, or open AI & Household Setup (tune icon) to add more rooms and sensors.";
+      devSection.appendChild(helper);
+    }
+    bodyEl.appendChild(devSection);
+  }
+
+  _openSetupModal() {
+    if (!this._isCurrentUserAdmin()) {
+      this._haptic("warning");
+      this._showTransientBanner("Only Home Assistant Admins can change AI & device setup.", "warn");
+      return;
+    }
+    const dlg = this.shadowRoot?.querySelector('[data-role="setup-modal"]');
+    if (!dlg) return;
+    this._populateSetupModal(dlg);
+    this._openModalDialog(dlg);
+  }
+
+  _populateSetupModal(dlg) {
+    const bodyEl = dlg.querySelector('[data-role="setup-modal-body"]');
+    if (!bodyEl) return;
+    bodyEl.replaceChildren();
+
+    const state = this._resolveEffectiveState();
+    const house = state.house || {};
+    const setup = state.setup || {};
+    const curMode = String(setup.operating_mode || house.operating_mode || "lite");
+    const curAgent = String(setup.conversation_agent_id || house.conversation_agent_id || "");
+    const curPersona = String(setup.narrator_persona || house.narrator_persona || "home_narrator");
+    const curCustomPrompt = String(setup.custom_persona_prompt || "");
+    const curAutoCast = setup.auto_cast_appliances !== false;
+    const curHouseName = String(house.name || "Home");
+
+    const agents =
+      Array.isArray(setup.available_agents) && setup.available_agents.length > 0
+        ? setup.available_agents
+        : this._discoverClientConversationAgents();
+    const knownAgentIds = new Set(agents.map((a) => String(a.id)));
+    const initialSelectVal =
+      curAgent && !knownAgentIds.has(curAgent)
+        ? "__custom__"
+        : curAgent || String(agents[0]?.id || "conversation.home_assistant");
+
+    // 1. Mode Choice Fieldset (2 radio options per Modern Web Guidance Forms rule)
+    const modeSet = document.createElement("fieldset");
+    modeSet.className = "setup-fieldset";
+    const modeLegend = document.createElement("legend");
+    modeLegend.className = "setup-legend";
+    modeLegend.textContent = "1. Choose Your Storyteller Engine";
+    modeSet.appendChild(modeLegend);
+
+    const modeOptions = [
+      {
+        value: "lite",
+        title: "Built-in Local Storyteller (No AI Needed)",
+        desc: "100% local & zero external APIs. Includes device-matched Spark Quests, streaks, and auto-cast appliance quips right away.",
+        icon: "mdi:shield-check-outline",
+      },
+      {
+        value: "full",
+        title: "Assist / Local LLM Mode (Ollama, HA Assist, OpenAI, Gemini)",
+        desc: "Connects a Home Assistant Conversation Agent for dynamic multi-appliance AI group chat, custom voices, and AI-crafted quests.",
+        icon: "mdi:robot-happy-outline",
+      },
+    ];
+
+    for (const opt of modeOptions) {
+      const cardLabel = document.createElement("label");
+      cardLabel.className = "mode-radio-card";
+      cardLabel.setAttribute("for", `hc-mode-${opt.value}`);
+
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "operating_mode";
+      radio.id = `hc-mode-${opt.value}`;
+      radio.value = opt.value;
+      radio.checked = curMode === opt.value;
+
+      const textCol = document.createElement("div");
+      textCol.className = "mode-radio-copy";
+      const tRow = document.createElement("div");
+      tRow.className = "mode-radio-title";
+      const tSpan = document.createElement("span");
+      tSpan.textContent = opt.title;
+      tRow.append(createIcon(opt.icon), tSpan);
+
+      const dRow = document.createElement("div");
+      dRow.className = "mode-radio-desc";
+      dRow.textContent = opt.desc;
+      textCol.append(tRow, dRow);
+
+      cardLabel.append(radio, textCol);
+      modeSet.appendChild(cardLabel);
+    }
+    bodyEl.appendChild(modeSet);
+
+    // 2. Local / Assist LLM Connection Box
+    const aiSet = document.createElement("fieldset");
+    aiSet.className = "setup-fieldset";
+    aiSet.dataset.role = "ai-agent-section";
+    const aiLegend = document.createElement("legend");
+    aiLegend.className = "setup-legend";
+    aiLegend.textContent = "2. Connect & Test a Local LLM (Ollama) or Assist Agent";
+    aiSet.appendChild(aiLegend);
+
+    const howGuide = document.createElement("div");
+    howGuide.className = "setup-guide-steps";
+    const guideTitle = document.createElement("div");
+    guideTitle.className = "setup-guide-title";
+    guideTitle.textContent = "How to add Ollama (Local LLM) or an Assist AI in Home Assistant:";
+    const guideOl = document.createElement("ol");
+    guideOl.className = "inspector-steps";
+    for (const line of [
+      "Go to Home Assistant Settings → Devices & Services → + Add Integration, then add Ollama (for a local LLM) or OpenAI / Google Gemini / Anthropic.",
+      "Make sure Conversation / Assist is enabled on that integration (or create a pipeline in Settings → Voice Assistants).",
+      "Pick your agent from the dropdown below, click Test Agent to verify, then tap the top-right checkmark to save!",
+    ]) {
+      const li = document.createElement("li");
+      li.textContent = line;
+      guideOl.appendChild(li);
+    }
+    howGuide.append(guideTitle, guideOl);
+    aiSet.appendChild(howGuide);
+
+    const agentField = document.createElement("div");
+    agentField.className = "setup-field";
+    const agentLabel = document.createElement("label");
+    agentLabel.className = "setup-label";
+    agentLabel.setAttribute("for", "hc-agent-select");
+    agentLabel.textContent = "Discovered Conversation Agents";
+
+    const agentSelect = document.createElement("select");
+    agentSelect.id = "hc-agent-select";
+    agentSelect.name = "agent_select";
+    for (const ag of agents) {
+      const o = document.createElement("option");
+      o.value = String(ag.id);
+      const tag = ag.kind === "llm" ? "LLM Agent" : "HA Pipeline";
+      o.textContent = `${String(ag.name || ag.id)} — ${tag} (${String(ag.id)})`;
+      agentSelect.appendChild(o);
+    }
+    const customOpt = document.createElement("option");
+    customOpt.value = "__custom__";
+    customOpt.textContent = "Enter Custom Conversation Agent ID…";
+    agentSelect.appendChild(customOpt);
+    agentSelect.value = initialSelectVal;
+    agentField.append(agentLabel, agentSelect);
+    aiSet.appendChild(agentField);
+
+    const customAgentWrap = document.createElement("div");
+    customAgentWrap.className = "setup-field";
+    customAgentWrap.hidden = initialSelectVal !== "__custom__";
+    const customAgentLbl = document.createElement("label");
+    customAgentLbl.className = "setup-label";
+    customAgentLbl.setAttribute("for", "hc-agent-custom");
+    customAgentLbl.textContent = "Custom Conversation Agent ID";
+    const customAgentInput = document.createElement("input");
+    customAgentInput.type = "text";
+    customAgentInput.id = "hc-agent-custom";
+    customAgentInput.name = "custom_agent_id";
+    customAgentInput.placeholder = "conversation.ollama_llama3";
+    customAgentInput.setAttribute("autocorrect", "off");
+    customAgentInput.setAttribute("autocapitalize", "none");
+    customAgentInput.spellcheck = false;
+    customAgentInput.value = initialSelectVal === "__custom__" ? curAgent : "";
+    customAgentWrap.append(customAgentLbl, customAgentInput);
+    aiSet.appendChild(customAgentWrap);
+
+    const testRow = document.createElement("div");
+    testRow.className = "setup-test-row";
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "setup-secondary-btn";
+    testBtn.dataset.haptic = "light";
+    const testBtnTxt = document.createElement("span");
+    testBtnTxt.textContent = "Test Agent Connection";
+    testBtn.append(createIcon("mdi:connection"), testBtnTxt);
+
+    const testStatus = document.createElement("div");
+    testStatus.className = "setup-status-msg";
+    testStatus.setAttribute("role", "status");
+    testStatus.setAttribute("aria-live", "polite");
+    testStatus.hidden = true;
+
+    const resolveChosenAgentId = () =>
+      agentSelect.value === "__custom__"
+        ? customAgentInput.value.trim()
+        : agentSelect.value.trim();
+
+    agentSelect.addEventListener("change", () => {
+      customAgentWrap.hidden = agentSelect.value !== "__custom__";
+      testStatus.hidden = true;
+    });
+
+    testBtn.addEventListener("click", async () => {
+      const candidate = resolveChosenAgentId();
+      if (!candidate) {
+        testStatus.hidden = false;
+        testStatus.dataset.tone = "error";
+        testStatus.textContent = "Select or enter a Conversation Agent ID first.";
+        this._haptic("warning");
+        return;
+      }
+      testBtn.disabled = true;
+      testStatus.hidden = false;
+      testStatus.dataset.tone = "info";
+      testStatus.textContent = `Testing ${candidate}…`;
+      const res = await this._invokeBackendAction("test_conversation_agent", {
+        conversation_agent_id: candidate,
+      });
+      testBtn.disabled = false;
+      const meta = res?.meta || {};
+      if (meta.ok) {
+        this._haptic("success");
+        testStatus.dataset.tone = "success";
+        testStatus.textContent = `Connected! Reply: "${String(meta.sample || "Ready")}"`;
+      } else {
+        this._haptic("warning");
+        testStatus.dataset.tone = "error";
+        testStatus.textContent = String(
+          meta.error || "Could not reach agent. Check Settings → Devices & Services."
+        );
+      }
+    });
+
+    testRow.append(testBtn, testStatus);
+    aiSet.appendChild(testRow);
+    bodyEl.appendChild(aiSet);
+
+    // 3. Narrator Voice, Household Name & Auto-Cast
+    const voiceSet = document.createElement("fieldset");
+    voiceSet.className = "setup-fieldset";
+    const voiceLegend = document.createElement("legend");
+    voiceLegend.className = "setup-legend";
+    voiceLegend.textContent = "3. Narrator Voice & Appliance Auto-Cast";
+    voiceSet.appendChild(voiceLegend);
+
+    const houseField = document.createElement("div");
+    houseField.className = "setup-field";
+    const houseLbl = document.createElement("label");
+    houseLbl.className = "setup-label";
+    houseLbl.setAttribute("for", "hc-house-name");
+    houseLbl.textContent = "Household Name";
+    const houseInput = document.createElement("input");
+    houseInput.type = "text";
+    houseInput.id = "hc-house-name";
+    houseInput.name = "house_name";
+    houseInput.maxLength = 60;
+    houseInput.value = curHouseName;
+    houseField.append(houseLbl, houseInput);
+    voiceSet.appendChild(houseField);
+
+    const personaField = document.createElement("div");
+    personaField.className = "setup-field";
+    const personaLbl = document.createElement("label");
+    personaLbl.className = "setup-label";
+    personaLbl.setAttribute("for", "hc-persona-select");
+    personaLbl.textContent = "Narrator Personality";
+    const personaSelect = document.createElement("select");
+    personaSelect.id = "hc-persona-select";
+    personaSelect.name = "narrator_persona";
+    personaField.append(personaLbl, personaSelect);
+    voiceSet.appendChild(personaField);
+
+    const customPromptWrap = document.createElement("div");
+    customPromptWrap.className = "setup-field";
+    const customPromptLbl = document.createElement("label");
+    customPromptLbl.className = "setup-label";
+    customPromptLbl.setAttribute("for", "hc-custom-prompt");
+    customPromptLbl.textContent = "Custom Persona Voice Prompt (max 350 chars)";
+    const customPromptArea = document.createElement("textarea");
+    customPromptArea.id = "hc-custom-prompt";
+    customPromptArea.name = "custom_persona_prompt";
+    customPromptArea.rows = 2;
+    customPromptArea.maxLength = 350;
+    customPromptArea.placeholder = "Example: Cheerful dungeon master narrating household quests…";
+    customPromptArea.value = curCustomPrompt;
+    customPromptWrap.append(customPromptLbl, customPromptArea);
+    voiceSet.appendChild(customPromptWrap);
+
+    const autoCastRow = document.createElement("label");
+    autoCastRow.className = "setup-checkbox-row";
+    autoCastRow.setAttribute("for", "hc-auto-cast");
+    const autoCastInput = document.createElement("input");
+    autoCastInput.type = "checkbox";
+    autoCastInput.id = "hc-auto-cast";
+    autoCastInput.name = "auto_cast_appliances";
+    autoCastInput.checked = curAutoCast;
+    const autoCastTxt = document.createElement("span");
+    autoCastTxt.textContent =
+      "Automatically cast tracked appliances with playful roles & icons (no JSON needed)";
+    autoCastRow.append(autoCastInput, autoCastTxt);
+    voiceSet.appendChild(autoCastRow);
+    bodyEl.appendChild(voiceSet);
+
+    const syncModeDependentFields = () => {
+      const selectedMode =
+        bodyEl.querySelector('input[name="operating_mode"]:checked')?.value || "lite";
+      aiSet.dataset.inactive = String(selectedMode !== "full");
+      const opts = selectedMode === "full" ? FULL_PERSONA_OPTIONS : LITE_PERSONA_OPTIONS;
+      const prevVal = personaSelect.value || curPersona;
+      personaSelect.replaceChildren();
+      for (const p of opts) {
+        const o = document.createElement("option");
+        o.value = p.value;
+        o.textContent = p.label;
+        personaSelect.appendChild(o);
+      }
+      personaSelect.value = opts.some((p) => p.value === prevVal) ? prevVal : "home_narrator";
+      customPromptWrap.hidden = selectedMode !== "full" || personaSelect.value !== "custom";
+    };
+
+    for (const r of modeSet.querySelectorAll('input[name="operating_mode"]')) {
+      r.addEventListener("change", syncModeDependentFields);
+    }
+    personaSelect.addEventListener("change", () => {
+      const selectedMode =
+        bodyEl.querySelector('input[name="operating_mode"]:checked')?.value || "lite";
+      customPromptWrap.hidden = selectedMode !== "full" || personaSelect.value !== "custom";
+    });
+    syncModeDependentFields();
+
+    // 4. Watched Home Devices multi-select checklist
+    const selectable = Array.isArray(setup.selectable_entities) ? setup.selectable_entities : [];
+    if (selectable.length > 0) {
+      const devSet = document.createElement("fieldset");
+      devSet.className = "setup-fieldset";
+      const devLegend = document.createElement("legend");
+      devLegend.className = "setup-legend";
+      devLegend.textContent = `4. Watched Home Devices (${selectable.filter((s) => s.selected).length} selected)`;
+      devSet.appendChild(devLegend);
+
+      const devGrid = document.createElement("div");
+      devGrid.className = "setup-device-checklist";
+      selectable.forEach((item, idx) => {
+        const row = document.createElement("label");
+        row.className = "setup-device-item";
+        const cbId = `hc-track-ent-${idx}`;
+        row.setAttribute("for", cbId);
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = cbId;
+        cb.name = "tracked_entity";
+        cb.value = String(item.entity_id);
+        cb.checked = Boolean(item.selected);
+        cb.addEventListener("change", () => {
+          const checkedCount = devGrid.querySelectorAll('input[name="tracked_entity"]:checked').length;
+          devLegend.textContent = `4. Watched Home Devices (${checkedCount} selected)`;
+        });
+        const span = document.createElement("span");
+        span.textContent = String(item.label || item.entity_id);
+        row.append(cb, span);
+        devGrid.appendChild(row);
+      });
+      devSet.appendChild(devGrid);
+      bodyEl.appendChild(devSet);
+    }
+
+    // Inline form validation error box
+    const errBox = document.createElement("div");
+    errBox.className = "setup-status-msg";
+    errBox.dataset.role = "setup-form-error";
+    errBox.dataset.tone = "error";
+    errBox.setAttribute("role", "alert");
+    errBox.hidden = true;
+    bodyEl.appendChild(errBox);
+  }
+
+  async _handleSetupFormSubmit(event) {
+    event.preventDefault();
+    if (this._setupSubmitting) return;
+    const dlg = this.shadowRoot?.querySelector('[data-role="setup-modal"]');
+    const bodyEl = dlg?.querySelector('[data-role="setup-modal-body"]');
+    const errBox = dlg?.querySelector('[data-role="setup-form-error"]');
+    const confirmBtn = dlg?.querySelector('[data-modal-action="confirm"]');
+    if (!dlg || !bodyEl) return;
+
+    const selectedMode =
+      bodyEl.querySelector('input[name="operating_mode"]:checked')?.value || "lite";
+    const agentSelect = bodyEl.querySelector("#hc-agent-select");
+    const customInput = bodyEl.querySelector("#hc-agent-custom");
+    const chosenAgent =
+      agentSelect?.value === "__custom__"
+        ? String(customInput?.value || "").trim()
+        : String(agentSelect?.value || "").trim();
+
+    if (selectedMode === "full" && !chosenAgent) {
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent =
+          "Pick an Assist or Local LLM Conversation Agent, or select Built-in Local Storyteller.";
+      }
+      this._haptic("warning");
+      return;
+    }
+
+    const houseName = String(bodyEl.querySelector("#hc-house-name")?.value || "").trim();
+    const persona = String(bodyEl.querySelector("#hc-persona-select")?.value || "home_narrator");
+    const customPrompt = String(bodyEl.querySelector("#hc-custom-prompt")?.value || "").trim();
+    const autoCast = Boolean(bodyEl.querySelector("#hc-auto-cast")?.checked);
+
+    const payload = {
+      house_name: houseName || "Home",
+      operating_mode: selectedMode,
+      conversation_agent_id: selectedMode === "full" ? chosenAgent : "",
+      narrator_persona: persona,
+      custom_persona_prompt: customPrompt,
+      auto_cast_appliances: autoCast,
+    };
+
+    const entityBoxes = bodyEl.querySelectorAll('input[name="tracked_entity"]');
+    if (entityBoxes.length > 0) {
+      payload.tracked_entity_ids = Array.from(entityBoxes)
+        .filter((cb) => cb.checked)
+        .map((cb) => cb.value);
+    }
+
+    this._setupSubmitting = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (errBox) errBox.hidden = true;
+    this._expectHapticConfirmation("configure_chronicle_setup");
+
+    try {
+      const res = await this._hass.callWS({
+        type: `${DOMAIN}/mutate`,
+        action: "configure_chronicle_setup",
+        payload,
+        op_id: `setup_${Date.now()}`,
+      });
+      this._setupSubmitting = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      if (res && res.state && res.state.house) {
+        this._backendHydrated = true;
+        this._chronicleState = res.state;
+      }
+      this._confirmPendingHaptic("configure_chronicle_setup", "success");
+      dlg.close();
+      this._renderContent();
+      this._showTransientBanner(
+        selectedMode === "full"
+          ? `Assist / LLM connected (${chosenAgent})!`
+          : "Saved Built-in Local Storyteller & device settings!",
+        "success"
+      );
+    } catch (err) {
+      this._setupSubmitting = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      this._pendingHaptics.delete("configure_chronicle_setup");
+      this._haptic("failure");
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent = String(
+          err?.message || "Could not save setup. Verify your Conversation Agent is running."
+        );
+      }
+    }
+  }
+
   /* ------------------------------ DOM & Rendering -------------------------- */
 
   _buildShadowDOM() {
@@ -1717,7 +2779,7 @@ class HomeChronicleCard extends HTMLElement {
         .viewport {
           position: relative;
           width: 100%;
-          height: 520px;
+          height: 660px;
           display: flex;
           flex-direction: column;
           box-sizing: border-box;
@@ -1778,10 +2840,14 @@ class HomeChronicleCard extends HTMLElement {
           min-width: 0;
         }
         .hero-header {
-          padding: 14px 52px 10px 14px;
+          padding: 13px 52px 10px 14px;
           border-bottom: 1px solid var(--hc-border);
           background: var(--hc-surface);
-          background: color-mix(in srgb, var(--hc-primary) 5%, var(--hc-bg));
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--hc-primary) 10%, var(--hc-bg)) 0%,
+            color-mix(in srgb, var(--hc-success) 5%, var(--hc-bg)) 100%
+          );
           display: flex;
           flex-direction: column;
           gap: 8px;
@@ -1801,14 +2867,14 @@ class HomeChronicleCard extends HTMLElement {
         .hero-title-group {
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: 9px;
           min-width: 0;
         }
         .level-crest {
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          padding: 3px 9px;
+          padding: 4px 10px;
           border-radius: 999px;
           background: var(--hc-primary);
           color: var(--hc-on-primary);
@@ -1847,24 +2913,40 @@ class HomeChronicleCard extends HTMLElement {
           gap: 6px;
           flex-wrap: wrap;
         }
-        .meta-pill {
+        .meta-pill,
+        .mode-pill-btn {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          padding: 2px 8px;
+          padding: 3px 9px;
           border-radius: 999px;
           border: 1px solid var(--hc-border);
           background: var(--hc-bg);
           color: var(--hc-muted);
+          font: inherit;
           font-size: 11px;
           font-weight: 600;
           font-variant-numeric: tabular-nums;
         }
-        .meta-pill ha-icon {
+        .mode-pill-btn {
+          appearance: none;
+          cursor: pointer;
+          color: var(--hc-text);
+          border-color: color-mix(in srgb, var(--hc-primary) 35%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 9%, var(--hc-bg));
+          transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .mode-pill-btn:hover {
+          border-color: var(--hc-primary);
+          background: color-mix(in srgb, var(--hc-primary) 16%, var(--hc-bg));
+        }
+        .meta-pill ha-icon,
+        .mode-pill-btn ha-icon {
           --mdc-icon-size: 13px;
           color: var(--state-icon-color, var(--hc-primary));
         }
-        .meta-pill[data-tone="warn"] {
+        .meta-pill[data-tone="warn"],
+        .mode-pill-btn[data-tone="warn"] {
           border-color: color-mix(in srgb, var(--hc-warn) 50%, var(--hc-border));
           color: var(--hc-warn);
         }
@@ -1875,7 +2957,7 @@ class HomeChronicleCard extends HTMLElement {
         }
         .xp-bar {
           flex: 1;
-          height: 6px;
+          height: 7px;
           border-radius: 999px;
           background: var(--hc-border);
           overflow: hidden;
@@ -1883,7 +2965,7 @@ class HomeChronicleCard extends HTMLElement {
         .xp-fill {
           height: 100%;
           border-radius: 999px;
-          background: var(--hc-primary);
+          background: linear-gradient(90deg, var(--hc-primary), var(--hc-success));
           transition: width 0.25s ease;
         }
         .xp-caption {
@@ -1898,7 +2980,7 @@ class HomeChronicleCard extends HTMLElement {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          padding: 8px 14px;
+          padding: 6px 12px;
           border-bottom: 1px solid var(--hc-border);
           background: var(--hc-bg);
           flex-shrink: 0;
@@ -1907,36 +2989,43 @@ class HomeChronicleCard extends HTMLElement {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          padding: 3px;
-          border-radius: 10px;
-          background: var(--hc-surface);
-          border: 1px solid var(--hc-border);
+          overflow-x: auto;
         }
         .tab-btn {
+          position: relative;
           appearance: none;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           gap: 5px;
-          height: 30px;
-          padding: 0 10px;
+          height: 34px;
+          padding: 0 11px;
           border: none;
-          border-radius: 7px;
+          border-radius: 8px 8px 0 0;
           background: transparent;
           color: var(--hc-muted);
           font-size: 11.5px;
           font-weight: 600;
           cursor: pointer;
+          flex-shrink: 0;
           transition: background-color 0.15s ease, color 0.15s ease;
         }
-        .tab-btn[data-active="true"] {
-          background: var(--hc-bg);
+        .tab-btn:hover {
+          color: var(--hc-text);
+          background: color-mix(in srgb, var(--hc-text) 5%, transparent);
+        }
+        .tab-btn[aria-selected="true"] {
           color: var(--hc-primary);
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        }
+        .tab-btn[aria-selected="true"]::after {
+          content: "";
+          position: absolute;
+          inset: auto 4px 0;
+          border-block-end: 3px solid var(--hc-primary);
         }
         .tab-count {
           font-size: 10.5px;
-          padding: 1px 5px;
+          padding: 1px 6px;
           border-radius: 999px;
           background: color-mix(in srgb, var(--hc-primary) 14%, transparent);
           color: var(--hc-text);
@@ -1945,53 +3034,72 @@ class HomeChronicleCard extends HTMLElement {
         .toolbar-actions {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
+          gap: 2px;
+          flex-shrink: 0;
         }
         .icon-action-btn {
+          position: relative;
           appearance: none;
-          width: 32px;
-          height: 32px;
+          width: 34px;
+          height: 34px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          border-radius: 8px;
-          border: 1px solid var(--hc-border);
-          background: var(--hc-surface);
-          color: var(--hc-text);
-          cursor: pointer;
-          transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-        }
-        .icon-action-btn:hover {
-          border-color: var(--hc-primary);
-          color: var(--hc-primary);
-        }
-        .icon-action-btn.subtle {
-          width: 26px;
-          height: 26px;
+          border-radius: 50%;
           border: none;
           background: transparent;
           color: var(--hc-muted);
+          cursor: pointer;
+          transition: background-color 0.15s ease, color 0.15s ease;
         }
-        .icon-action-btn.subtle:hover {
-          background: var(--hc-surface);
+        .icon-action-btn:hover {
           color: var(--hc-text);
+          background: color-mix(in srgb, var(--hc-text) 8%, transparent);
+        }
+        .icon-action-btn[data-spark-ready="true"] {
+          color: var(--hc-primary);
+        }
+        .icon-action-btn[data-spark-ready="true"]::after {
+          content: "";
+          position: absolute;
+          top: 6px;
+          inset-inline-end: 6px;
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: var(--hc-success);
+        }
+        .icon-action-btn.subtle {
+          width: 28px;
+          height: 28px;
         }
         .tab-btn:focus-visible,
         .icon-action-btn:focus-visible,
         .level-crest:focus-visible,
+        .mode-pill-btn:focus-visible,
+        .streak-chip:focus-visible,
+        .quest-card:focus-visible,
+        .device-mini-chip:focus-visible,
+        .cast-chip:focus-visible,
         .settings-gear-btn:focus-visible,
         .drawer-close-btn:focus-visible {
           outline: 2px solid var(--hc-primary);
           outline-offset: 2px;
         }
         .status-banner {
-          padding: 6px 14px;
+          padding: 7px 14px;
           font-size: 11.5px;
           font-weight: 600;
-          background: color-mix(in srgb, var(--hc-warn) 14%, var(--hc-bg));
+          background: color-mix(in srgb, var(--hc-info) 13%, var(--hc-bg));
           color: var(--hc-text);
           border-bottom: 1px solid var(--hc-border);
           flex-shrink: 0;
+        }
+        .status-banner[data-tone="success"] {
+          background: color-mix(in srgb, var(--hc-success) 15%, var(--hc-bg));
+        }
+        .status-banner[data-tone="warn"] {
+          background: color-mix(in srgb, var(--hc-warn) 15%, var(--hc-bg));
         }
         .status-banner[hidden] {
           display: none !important;
@@ -1999,31 +3107,97 @@ class HomeChronicleCard extends HTMLElement {
         .content-scroll {
           flex: 1;
           overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
           padding: 12px 14px 16px;
           display: flex;
           flex-direction: column;
           gap: 10px;
           min-height: 0;
         }
+        .onboarding-callout {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 9px 11px;
+          border-radius: 11px;
+          border: 1px solid color-mix(in srgb, var(--hc-primary) 34%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 8%, var(--hc-bg));
+        }
+        .onboarding-copy {
+          display: flex;
+          align-items: flex-start;
+          gap: 8px;
+          min-width: 0;
+          flex: 1;
+          font-size: 12px;
+          line-height: 1.4;
+          color: var(--hc-text);
+        }
+        .onboarding-copy ha-icon {
+          color: var(--hc-primary);
+          margin-top: 1px;
+        }
+        .onboarding-actions {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          flex-shrink: 0;
+        }
+        .section-caption-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 2px 2px 0;
+        }
+        .section-caption {
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: var(--hc-muted);
+        }
+        .section-hint {
+          font-size: 11px;
+          color: var(--hc-muted);
+        }
         .streak-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
           gap: 8px;
         }
         .streak-chip {
+          appearance: none;
+          text-align: start;
+          font: inherit;
           display: flex;
-          align-items: center;
-          gap: 8px;
+          flex-direction: column;
+          gap: 5px;
           padding: 8px 10px;
-          border-radius: 10px;
+          border-radius: 11px;
           border: 1px solid var(--hc-border);
           background: var(--hc-surface);
+          color: var(--hc-text);
+          min-width: 0;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .streak-chip:hover {
+          border-color: color-mix(in srgb, var(--hc-primary) 45%, var(--hc-border));
+        }
+        .streak-top-row {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          width: 100%;
           min-width: 0;
         }
         .streak-icon {
-          width: 30px;
-          height: 30px;
-          border-radius: 8px;
+          width: 26px;
+          height: 26px;
+          border-radius: 7px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -2031,43 +3205,93 @@ class HomeChronicleCard extends HTMLElement {
           color: var(--hc-success);
           flex-shrink: 0;
         }
+        .streak-icon ha-icon {
+          --mdc-icon-size: 16px;
+        }
         .streak-chip[data-broken="true"] .streak-icon {
           background: color-mix(in srgb, var(--hc-error) 14%, var(--hc-bg));
           color: var(--hc-error);
         }
-        .streak-info {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-          flex: 1;
-        }
         .streak-title {
-          font-size: 12px;
-          font-weight: 600;
+          flex: 1;
+          min-width: 0;
+          font-size: 12.5px;
+          font-weight: 700;
           color: var(--hc-text);
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
+        .streak-meta-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          width: 100%;
+          min-width: 0;
+        }
         .streak-days {
-          font-size: 11px;
+          font-size: 10.5px;
           color: var(--hc-muted);
           font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .streak-status-pill {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 1px 7px;
+          border-radius: 999px;
+          background: var(--hc-bg);
+          border: 1px solid var(--hc-border);
+          color: var(--hc-muted);
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .streak-status-pill[data-tone="success"] {
+          color: var(--hc-success);
+          border-color: color-mix(in srgb, var(--hc-success) 40%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-success) 10%, var(--hc-bg));
+        }
+        .streak-status-pill[data-tone="active"] {
+          color: var(--hc-primary);
+          border-color: color-mix(in srgb, var(--hc-primary) 40%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 10%, var(--hc-bg));
+        }
+        .streak-status-pill[data-tone="error"] {
+          color: var(--hc-error);
+          border-color: color-mix(in srgb, var(--hc-error) 40%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-error) 10%, var(--hc-bg));
+        }
+        .streak-how {
+          font-size: 11px;
+          line-height: 1.32;
+          color: var(--hc-muted);
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
         }
         .quest-card,
         .unlock-card,
         .almanac-card {
           display: flex;
           flex-direction: column;
-          gap: 6px;
-          padding: 10px 12px;
-          border-radius: 10px;
+          gap: 7px;
+          padding: 11px 12px;
+          border-radius: 11px;
           border: 1px solid var(--hc-border);
           background: var(--hc-surface);
         }
+        .quest-card {
+          cursor: pointer;
+          transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .quest-card:hover {
+          border-color: color-mix(in srgb, var(--hc-primary) 48%, var(--hc-border));
+        }
         .unlock-card {
-          background: color-mix(in srgb, var(--hc-primary) 8%, var(--hc-surface));
-          border-color: color-mix(in srgb, var(--hc-primary) 32%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-success) 8%, var(--hc-surface));
+          border-color: color-mix(in srgb, var(--hc-success) 34%, var(--hc-border));
         }
         .quest-top {
           display: flex;
@@ -2084,6 +3308,9 @@ class HomeChronicleCard extends HTMLElement {
         .quest-title-wrap ha-icon {
           --mdc-icon-size: 16px;
           color: var(--hc-primary);
+        }
+        .unlock-card .quest-title-wrap ha-icon {
+          color: var(--hc-success);
         }
         .quest-title {
           font-size: 13px;
@@ -2124,9 +3351,58 @@ class HomeChronicleCard extends HTMLElement {
           color: var(--hc-warn);
         }
         .quest-flavor {
-          font-size: 12px;
-          line-height: 1.4;
+          font-size: 11.5px;
+          line-height: 1.38;
           color: var(--hc-muted);
+        }
+        .quest-how-box {
+          display: flex;
+          align-items: flex-start;
+          gap: 7px;
+          padding: 7px 9px;
+          border-radius: 8px;
+          background: var(--hc-bg);
+          border: 1px solid var(--hc-border);
+          font-size: 12px;
+          line-height: 1.38;
+          color: var(--hc-text);
+        }
+        .quest-how-box ha-icon {
+          --mdc-icon-size: 15px;
+          color: var(--hc-success);
+          margin-top: 1px;
+        }
+        .quest-devices-row {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          flex-wrap: wrap;
+        }
+        .device-mini-chip {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          border: 1px solid var(--hc-border);
+          background: var(--hc-bg);
+          color: var(--hc-text);
+          font: inherit;
+          font-size: 11px;
+          cursor: pointer;
+        }
+        .device-mini-chip:hover {
+          border-color: var(--hc-primary);
+          color: var(--hc-primary);
+        }
+        .device-mini-chip ha-icon {
+          --mdc-icon-size: 12px;
+          color: var(--hc-muted);
+        }
+        .device-mini-state {
+          color: var(--hc-muted);
+          font-size: 10.5px;
         }
         .quest-progress-row {
           display: flex;
@@ -2135,7 +3411,7 @@ class HomeChronicleCard extends HTMLElement {
         }
         .quest-progress-bar {
           flex: 1;
-          height: 5px;
+          height: 6px;
           border-radius: 999px;
           background: var(--hc-border);
           overflow: hidden;
@@ -2144,12 +3420,57 @@ class HomeChronicleCard extends HTMLElement {
           height: 100%;
           border-radius: 999px;
           background: var(--hc-success);
+          transition: width 0.2s ease;
         }
         .quest-progress-label {
           font-size: 11px;
           font-weight: 600;
           color: var(--hc-muted);
           font-variant-numeric: tabular-nums;
+          flex-shrink: 0;
+        }
+        .cast-strip {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          overflow-x: auto;
+          padding-bottom: 2px;
+        }
+        .cast-chip {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px 4px 6px;
+          border-radius: 999px;
+          border: 1px solid var(--hc-border);
+          background: var(--hc-surface);
+          color: var(--hc-text);
+          font: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .cast-chip:hover {
+          border-color: var(--avatar-accent, var(--hc-primary));
+        }
+        .cast-chip-dot {
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: color-mix(in srgb, var(--avatar-accent, var(--hc-primary)) 16%, var(--hc-bg));
+          color: var(--avatar-accent, var(--hc-primary));
+        }
+        .cast-chip-dot ha-icon {
+          --mdc-icon-size: 13px;
+        }
+        .cast-chip-role {
+          color: var(--hc-muted);
+          font-weight: 500;
         }
         .chat-row {
           display: flex;
@@ -2211,13 +3532,22 @@ class HomeChronicleCard extends HTMLElement {
         .empty-note {
           display: flex;
           align-items: center;
+          justify-content: space-between;
           gap: 8px;
-          padding: 12px;
+          padding: 10px 12px;
           border-radius: 10px;
           border: 1px dashed var(--hc-border);
           color: var(--hc-muted);
           font-size: 12px;
         }
+        .empty-note-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        /* -------------------- Live Settings Drawer ----------------------- */
         .settings-gear-btn {
           position: absolute;
           top: 12px;
@@ -2233,8 +3563,8 @@ class HomeChronicleCard extends HTMLElement {
           background: var(--hc-bg);
           color: var(--hc-muted);
           cursor: pointer;
-          opacity: 0.72;
-          transition: opacity 0.2s ease, transform 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+          opacity: 0.78;
+          transition: opacity 0.2s ease, background-color 0.2s ease, color 0.2s ease;
         }
         .settings-gear-btn[hidden] {
           display: none !important;
@@ -2245,9 +3575,6 @@ class HomeChronicleCard extends HTMLElement {
           opacity: 1;
           color: var(--hc-text);
           background: var(--hc-surface);
-        }
-        .settings-gear-btn:hover {
-          transform: rotate(24deg);
         }
         .drawer-backdrop {
           position: absolute;
@@ -2265,7 +3592,7 @@ class HomeChronicleCard extends HTMLElement {
         .settings-drawer {
           position: absolute;
           top: 0;
-          inset-inline-end: 0;
+          inset-inline-end: -340px;
           bottom: 0;
           z-index: 11;
           width: min(320px, 88%);
@@ -2279,15 +3606,16 @@ class HomeChronicleCard extends HTMLElement {
           box-shadow: none;
           pointer-events: none;
           visibility: hidden;
-          transform: translateX(102%);
-          transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.22s;
+          transform: none;
+          transition: inset-inline-end 0.22s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.22s;
         }
         .settings-drawer[data-open="true"] {
-          transform: translateX(0);
+          inset-inline-end: 0;
+          transform: none;
           box-shadow: -8px 0 28px rgba(0, 0, 0, 0.2);
           pointer-events: auto;
           visibility: visible;
-          transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s;
+          transition: inset-inline-end 0.22s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s;
         }
         .drawer-header {
           display: flex;
@@ -2303,16 +3631,16 @@ class HomeChronicleCard extends HTMLElement {
         }
         .drawer-close-btn {
           appearance: none;
-          width: 30px;
-          height: 30px;
+          width: 32px;
+          height: 32px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          border: 1px solid var(--hc-border);
+          border: none;
           background: transparent;
           color: var(--hc-muted);
           padding: 0;
-          border-radius: 6px;
+          border-radius: 50%;
           cursor: pointer;
         }
         .drawer-close-btn:hover {
@@ -2322,7 +3650,470 @@ class HomeChronicleCard extends HTMLElement {
         .drawer-body {
           flex: 1;
           overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
           padding: 12px 14px 16px;
+        }
+
+        /* ---------------- Native Top-Layer Dialog (MODAL-*) -------------- */
+        dialog.ha-modal {
+          box-sizing: border-box;
+          padding: 0;
+          margin: auto;
+          width: min(540px, calc(100vw - 32px));
+          max-width: min(540px, calc(100vw - 32px));
+          max-height: min(86vh, calc(100dvh - 32px));
+          border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.12)));
+          border-radius: var(--ha-dialog-border-radius, var(--ha-card-border-radius, 16px));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--primary-text-color, #212121);
+          box-shadow: var(--ha-card-box-shadow, 0 16px 48px rgba(0, 0, 0, 0.28));
+          overflow: hidden;
+          overscroll-behavior: contain;
+        }
+        dialog.ha-modal[open] {
+          display: flex;
+          flex-direction: column;
+        }
+        dialog.ha-modal::backdrop {
+          background: var(--mdc-dialog-scrim-color, rgba(0, 0, 0, 0.6));
+          overflow: hidden;
+          overscroll-behavior: contain;
+        }
+        @media (max-width: 600px) {
+          dialog.ha-modal {
+            width: 100vw;
+            max-width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            max-height: 100dvh;
+            margin: 0;
+            border: none;
+            border-radius: 0;
+            box-shadow: none;
+            padding-top: env(safe-area-inset-top, 0px);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            padding-left: env(safe-area-inset-left, 0px);
+            padding-right: env(safe-area-inset-right, 0px);
+          }
+        }
+        .ha-modal-surface {
+          display: flex;
+          flex-direction: column;
+          width: 100%;
+          height: 100%;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .ha-modal-header {
+          position: relative;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-height: 56px;
+          padding: 8px 12px;
+          border-bottom: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+          flex-shrink: 0;
+        }
+        .ha-modal-title {
+          flex: 1;
+          min-width: 0;
+          margin: 0;
+          font-size: 16px;
+          font-weight: 600;
+          color: var(--primary-text-color, #212121);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .ha-modal-actions {
+          position: relative;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          flex-shrink: 0;
+        }
+        .ha-modal-icon-btn {
+          appearance: none;
+          width: 38px;
+          height: 38px;
+          padding: 0;
+          border: none;
+          border-radius: 50%;
+          background: transparent;
+          color: var(--secondary-text-color, #727272);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: color 0.15s ease, background-color 0.15s ease;
+        }
+        .ha-modal-icon-btn:hover {
+          color: var(--primary-text-color, #212121);
+          background: var(--secondary-background-color, rgba(0, 0, 0, 0.06));
+          background: color-mix(in srgb, var(--primary-text-color, #212121) 8%, transparent);
+        }
+        .ha-modal-confirm-btn {
+          appearance: none;
+          width: 38px;
+          height: 38px;
+          padding: 0;
+          border: none;
+          border-radius: 50%;
+          background: var(--primary-color, #03a9f4);
+          color: var(--text-primary-color, #ffffff);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: opacity 0.15s ease;
+        }
+        .ha-modal-confirm-btn:hover {
+          opacity: 0.9;
+        }
+        .ha-modal-confirm-btn:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+        .ha-modal-icon-btn:focus-visible,
+        .ha-modal-confirm-btn:focus-visible,
+        .ha-modal-menu-item:focus-visible,
+        .inspector-cta-btn:focus-visible,
+        .device-state-chip:focus-visible,
+        .setup-secondary-btn:focus-visible {
+          outline: 2px solid var(--primary-color, #03a9f4);
+          outline-offset: 2px;
+        }
+        .ha-modal-body {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
+          padding: 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+        .ha-modal-menu {
+          position: absolute;
+          top: calc(100% + 4px);
+          inset-inline-end: 0;
+          z-index: 20;
+          min-width: 190px;
+          padding: 4px 0;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          box-shadow: var(--ha-card-box-shadow, 0 8px 24px rgba(0, 0, 0, 0.22));
+        }
+        .ha-modal-menu[hidden],
+        .ha-modal-menu-item[hidden],
+        .ha-modal-menu-divider[hidden] {
+          display: none !important;
+        }
+        .ha-modal-menu-divider {
+          height: 1px;
+          margin: 4px 0;
+          background: var(--divider-color, rgba(0, 0, 0, 0.12));
+        }
+        .ha-modal-menu-item {
+          appearance: none;
+          width: 100%;
+          padding: 9px 14px;
+          border: none;
+          background: transparent;
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 13.5px;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          cursor: pointer;
+          text-align: start;
+        }
+        .ha-modal-menu-item ha-icon {
+          --mdc-icon-size: 18px;
+          color: var(--secondary-text-color, #727272);
+        }
+        .ha-modal-menu-item:hover {
+          background: var(--secondary-background-color, rgba(0, 0, 0, 0.05));
+        }
+        .ha-modal-menu-item[data-destructive="true"],
+        .ha-modal-menu-item[data-destructive="true"] ha-icon {
+          color: var(--error-color, #db4437);
+        }
+
+        /* ---------------- Inspector & Setup Modal Body Controls ---------- */
+        .inspector-meta-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .inspector-flavor {
+          margin: 0;
+          font-size: 13px;
+          line-height: 1.45;
+          color: var(--secondary-text-color, #727272);
+        }
+        .inspector-section {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          padding: 12px;
+          border-radius: 11px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+          background: var(--secondary-background-color, #f5f5f5);
+        }
+        .inspector-heading {
+          margin: 0;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: var(--primary-text-color, #212121);
+        }
+        .inspector-steps {
+          margin: 0;
+          padding-inline-start: 18px;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          font-size: 12.5px;
+          line-height: 1.42;
+          color: var(--primary-text-color, #212121);
+        }
+        .inspector-callout {
+          padding: 10px 12px;
+          border-radius: 9px;
+          border: 1px dashed var(--divider-color, rgba(0, 0, 0, 0.18));
+          font-size: 12px;
+          line-height: 1.4;
+          color: var(--secondary-text-color, #727272);
+        }
+        .inspector-cta-btn {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          padding: 10px 14px;
+          border: none;
+          border-radius: 10px;
+          background: var(--primary-color, #03a9f4);
+          color: var(--text-primary-color, #ffffff);
+          font: inherit;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .device-chip-grid {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 7px;
+        }
+        .device-state-chip {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 6px 10px;
+          border-radius: 9px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 12px;
+          cursor: pointer;
+        }
+        .device-state-chip:hover {
+          border-color: var(--primary-color, #03a9f4);
+        }
+        .device-chip-name {
+          font-weight: 600;
+        }
+        .device-chip-val {
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--secondary-text-color, #727272);
+          font-size: 11px;
+        }
+        .setup-fieldset {
+          margin: 0;
+          padding: 12px;
+          border-radius: 11px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          background: var(--secondary-background-color, #f5f5f5);
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          min-width: 0;
+        }
+        .setup-fieldset[data-inactive="true"] {
+          opacity: 0.72;
+        }
+        .setup-legend {
+          padding: 0 6px;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: var(--primary-text-color, #212121);
+        }
+        .mode-radio-card {
+          display: flex;
+          align-items: flex-start;
+          gap: 10px;
+          padding: 10px;
+          border-radius: 9px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          cursor: pointer;
+        }
+        .mode-radio-card input[type="radio"] {
+          margin-top: 3px;
+          accent-color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .mode-radio-copy {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          min-width: 0;
+        }
+        .mode-radio-title {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 13px;
+          font-weight: 700;
+          color: var(--primary-text-color, #212121);
+        }
+        .mode-radio-title ha-icon {
+          --mdc-icon-size: 16px;
+          color: var(--primary-color, #03a9f4);
+        }
+        .mode-radio-desc {
+          font-size: 11.5px;
+          line-height: 1.38;
+          color: var(--secondary-text-color, #727272);
+        }
+        .setup-guide-steps {
+          padding: 9px 11px;
+          border-radius: 9px;
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .setup-guide-title {
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--primary-text-color, #212121);
+        }
+        .setup-field {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .setup-field[hidden],
+        .setup-status-msg[hidden] {
+          display: none !important;
+        }
+        .setup-label {
+          font-size: 12px;
+          font-weight: 600;
+          color: var(--primary-text-color, #212121);
+        }
+        .setup-field input[type="text"],
+        .setup-field select,
+        .setup-field textarea {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.22));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 13px;
+        }
+        .setup-test-row {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+        .setup-secondary-btn {
+          appearance: none;
+          align-self: flex-start;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 7px 12px;
+          border-radius: 8px;
+          border: 1px solid var(--primary-color, #03a9f4);
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--primary-color, #03a9f4);
+          font: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .setup-secondary-btn:disabled {
+          opacity: 0.55;
+          cursor: progress;
+        }
+        .setup-status-msg {
+          padding: 8px 10px;
+          border-radius: 8px;
+          font-size: 12px;
+          line-height: 1.38;
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          color: var(--primary-text-color, #212121);
+        }
+        .setup-status-msg[data-tone="success"] {
+          border-color: var(--success-color, #43a047);
+          color: var(--success-color, #43a047);
+        }
+        .setup-status-msg[data-tone="error"] {
+          border-color: var(--error-color, #db4437);
+          color: var(--error-color, #db4437);
+        }
+        .setup-checkbox-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12.5px;
+          color: var(--primary-text-color, #212121);
+          cursor: pointer;
+        }
+        .setup-checkbox-row input[type="checkbox"],
+        .setup-device-item input[type="checkbox"] {
+          width: 16px;
+          height: 16px;
+          accent-color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .setup-device-checklist {
+          max-height: 165px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          padding: 8px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+        }
+        .setup-device-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          color: var(--primary-text-color, #212121);
+          cursor: pointer;
         }
       </style>
       <ha-card>
@@ -2340,8 +4131,8 @@ class HomeChronicleCard extends HTMLElement {
 
           <div class="card-shell" data-role="card-shell">
             <header class="hero-header" data-role="hero-header"></header>
-            <nav class="toolbar-nav" data-role="toolbar-nav" aria-label="HomeChronicle Sections"></nav>
-            <div class="status-banner" data-role="status-banner" hidden></div>
+            <div class="toolbar-nav" data-role="toolbar-nav"></div>
+            <div class="status-banner" data-role="status-banner" role="status" aria-live="polite" hidden></div>
             <main class="content-scroll" data-role="content-scroll"></main>
           </div>
         </div>
@@ -2379,6 +4170,103 @@ class HomeChronicleCard extends HTMLElement {
           </div>
           <div class="drawer-body" data-role="drawer-body"></div>
         </aside>
+
+        <dialog
+          class="ha-modal"
+          data-role="detail-modal"
+          data-modal-kind="view"
+          closedby="any"
+          aria-labelledby="detail-modal-title"
+        >
+          <div class="ha-modal-surface">
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Close"
+                title="Close"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="detail-modal-title" data-role="detail-modal-title"></h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="button"
+                  class="ha-modal-icon-btn"
+                  data-modal-action="overflow"
+                  data-haptic="light"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-label="More actions"
+                  title="More actions"
+                >
+                  <ha-icon icon="mdi:dots-horizontal" aria-hidden="true"></ha-icon>
+                </button>
+                <div class="ha-modal-menu" data-role="modal-overflow-menu" role="menu" hidden>
+                  <button
+                    type="button"
+                    class="ha-modal-menu-item"
+                    role="menuitem"
+                    data-menu-action="shuffle"
+                  >
+                    <ha-icon icon="mdi:dice-multiple-outline" aria-hidden="true"></ha-icon>
+                    <span>Shuffle Spark Quests</span>
+                  </button>
+                  <div class="ha-modal-menu-divider" data-role="delete-menu-divider" role="separator"></div>
+                  <button
+                    type="button"
+                    class="ha-modal-menu-item"
+                    role="menuitem"
+                    data-menu-action="delete"
+                    data-destructive="true"
+                    data-haptic="heavy"
+                  >
+                    <ha-icon icon="mdi:delete-outline" aria-hidden="true"></ha-icon>
+                    <span>Dismiss AI Quest</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="detail-modal-body"></div>
+          </div>
+        </dialog>
+
+        <dialog
+          class="ha-modal"
+          data-role="setup-modal"
+          data-modal-kind="form"
+          aria-labelledby="setup-modal-title"
+        >
+          <form class="ha-modal-surface" data-role="setup-form" novalidate>
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Cancel"
+                title="Cancel"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="setup-modal-title">AI &amp; Household Setup</h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="submit"
+                  class="ha-modal-confirm-btn"
+                  data-modal-action="confirm"
+                  aria-label="Save Setup"
+                  title="Save Setup"
+                >
+                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                </button>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="setup-modal-body"></div>
+          </form>
+        </dialog>
       </ha-card>
     `;
 
@@ -2388,6 +4276,14 @@ class HomeChronicleCard extends HTMLElement {
     if (pickerTitle) {
       pickerTitle.textContent = CARD_TITLE;
     }
+
+    const cardShell = this.shadowRoot.querySelector('[data-role="card-shell"]');
+    const detailModalEl = this.shadowRoot.querySelector('[data-role="detail-modal"]');
+    const markPointerDown = () => {
+      this._pointerInteracting = true;
+    };
+    cardShell?.addEventListener("pointerdown", markPointerDown, { passive: true });
+    detailModalEl?.addEventListener("pointerdown", markPointerDown, { passive: true });
 
     const gearBtn = this.shadowRoot.querySelector('[data-role="settings-gear"]');
     const closeBtn = this.shadowRoot.querySelector('[data-role="settings-close"]');
@@ -2415,14 +4311,141 @@ class HomeChronicleCard extends HTMLElement {
       }
     });
 
+    this._bindModalEvents();
     this._domBuilt = true;
+  }
+
+  _bindModalEvents() {
+    const detailDlg = this.shadowRoot.querySelector('[data-role="detail-modal"]');
+    const setupDlg = this.shadowRoot.querySelector('[data-role="setup-modal"]');
+    const setupForm = this.shadowRoot.querySelector('[data-role="setup-form"]');
+    const supportsClosedBy =
+      typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype;
+
+    if (detailDlg) {
+      const closeBtn = detailDlg.querySelector('[data-modal-action="close"]');
+      const overflowBtn = detailDlg.querySelector('[data-modal-action="overflow"]');
+      const menu = detailDlg.querySelector('[data-role="modal-overflow-menu"]');
+      const shuffleItem = detailDlg.querySelector('[data-menu-action="shuffle"]');
+      const deleteItem = detailDlg.querySelector('[data-menu-action="delete"]');
+
+      closeBtn?.addEventListener("click", () => {
+        this._closeOverflowMenu(detailDlg);
+        detailDlg.close();
+      });
+
+      overflowBtn?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!menu) return;
+        const willOpen = menu.hidden;
+        menu.hidden = !willOpen;
+        overflowBtn.setAttribute("aria-expanded", String(willOpen));
+      });
+
+      shuffleItem?.addEventListener("click", async () => {
+        this._closeOverflowMenu(detailDlg);
+        detailDlg.close();
+        await this._handleShuffleQuests();
+      });
+
+      deleteItem?.addEventListener("click", async () => {
+        const qid = this._inspectedItem?.kind === "quest" ? this._inspectedItem.id : "";
+        this._closeOverflowMenu(detailDlg);
+        detailDlg.close();
+        if (qid) {
+          await this._invokeBackendAction("dismiss_quest", { quest_id: qid });
+        }
+      });
+
+      detailDlg.addEventListener("click", (ev) => {
+        if (!supportsClosedBy && isClickOutsideDialogBox(ev, detailDlg)) {
+          this._closeOverflowMenu(detailDlg);
+          detailDlg.close();
+          return;
+        }
+        if (menu && !menu.hidden && !menu.contains(ev.target) && !overflowBtn?.contains(ev.target)) {
+          this._closeOverflowMenu(detailDlg);
+        }
+      });
+
+      detailDlg.addEventListener("cancel", (ev) => {
+        if (menu && !menu.hidden) {
+          ev.preventDefault();
+          this._closeOverflowMenu(detailDlg);
+        }
+      });
+    }
+
+    if (setupDlg) {
+      const closeBtn = setupDlg.querySelector('[data-modal-action="close"]');
+      closeBtn?.addEventListener("click", () => {
+        setupDlg.close();
+      });
+    }
+
+    if (setupForm) {
+      setupForm.addEventListener("submit", (ev) => {
+        this._handleSetupFormSubmit(ev);
+      });
+    }
+  }
+
+  async _handleShuffleQuests() {
+    const state = this._resolveEffectiveState();
+    const house = state.house || {};
+    const res = await this._invokeBackendAction("reroll_quests", {}, "reroll_quests");
+    if (res) {
+      const modeUsed = res.meta?.mode || house.operating_mode || "lite";
+      this._showTransientBanner(
+        modeUsed === "full"
+          ? "Assist / LLM crafted fresh household quests!"
+          : "Shuffled fresh device-matched Spark Quests!",
+        "success"
+      );
+    }
+  }
+
+  async _handleSparkPulse() {
+    const res = await this._invokeBackendAction("spark_pulse", {}, "spark_pulse");
+    if (res) {
+      const xp = Number(res.meta?.xp_awarded) || 0;
+      const outcome = String(res.meta?.outcome || "");
+      if (outcome === "quest_unlocked") {
+        this._showTransientBanner(
+          `Unlocked "${String(res.meta?.title || "First Spark Check-In")}" (+${xp || 75} XP)!`,
+          "success"
+        );
+      } else if (xp > 0) {
+        this._showTransientBanner(
+          `Daily Spark Pulse logged in House Chat (+${xp} XP)!`,
+          "success"
+        );
+      } else {
+        this._showTransientBanner("Live Spark Pulse check-in posted to House Chat!", "info");
+      }
+    }
   }
 
   _renderContent() {
     if (!this._domBuilt || this._pickerPreviewMode || !this.shadowRoot) return;
 
+    const activeEl = this.shadowRoot.activeElement;
+    let capturedFocusKey = "";
+    if (activeEl && typeof activeEl.closest === "function") {
+      const inSetupOrDrawer = activeEl.closest(
+        '[data-role="setup-modal"], [data-role="settings-drawer"]'
+      );
+      if (!inSetupOrDrawer) {
+        const focusOwner = activeEl.closest("[data-focus-key]");
+        if (focusOwner && focusOwner.dataset.focusKey) {
+          capturedFocusKey = focusOwner.dataset.focusKey;
+        }
+      }
+    }
+
     const state = this._resolveEffectiveState();
     const house = state.house || {};
+    const setup = state.setup || {};
     const budget = state.budget || {};
     const streaksMap = state.streaks || {};
     const activeQuests = Array.isArray(state.quests?.active) ? state.quests.active : [];
@@ -2434,6 +4457,13 @@ class HomeChronicleCard extends HTMLElement {
       .filter((m) => m && !m.dismissed && (!hideRoasts || !m.is_roast))
       .slice(-maxChat);
     const almanacToday = Array.isArray(state.almanac_today) ? state.almanac_today : [];
+    const isAdmin = this._isCurrentUserAdmin();
+
+    // Refresh open detail modal live (never clobber open setup form inputs)
+    const detailDlg = this.shadowRoot.querySelector('[data-role="detail-modal"]');
+    if (detailDlg && detailDlg.open && this._inspectedItem) {
+      this._populateInspectorModal();
+    }
 
     // 1. Render Header Hero Bar
     const headerEl = this.shadowRoot.querySelector('[data-role="hero-header"]');
@@ -2452,6 +4482,7 @@ class HomeChronicleCard extends HTMLElement {
         levelBtn.type = "button";
         levelBtn.className = "level-crest";
         levelBtn.dataset.haptic = "light";
+        levelBtn.dataset.focusKey = "hero-level";
         const lvlNum = Number(house.level) || 1;
         levelBtn.title = `House Level ${lvlNum} — Inspect Sensor`;
         levelBtn.setAttribute("aria-label", `House Level ${lvlNum}`);
@@ -2485,7 +4516,7 @@ class HomeChronicleCard extends HTMLElement {
           const personaId = String(house.narrator_persona || "home_narrator");
           const personaPill = document.createElement("span");
           personaPill.className = "meta-pill";
-          personaPill.title = `Narrator Persona: ${PERSONA_DISPLAY[personaId] || personaId}`;
+          personaPill.title = `Narrator Voice: ${PERSONA_DISPLAY[personaId] || personaId}`;
           const personaSpan = document.createElement("span");
           personaSpan.textContent = PERSONA_DISPLAY[personaId] || personaId;
           personaPill.append(
@@ -2498,27 +4529,45 @@ class HomeChronicleCard extends HTMLElement {
           );
           pillsWrap.appendChild(personaPill);
 
-          const budgetPill = document.createElement("span");
-          budgetPill.className = "meta-pill";
+          const modeEl = document.createElement(isAdmin ? "button" : "span");
+          if (isAdmin) {
+            modeEl.type = "button";
+            modeEl.className = "mode-pill-btn";
+            modeEl.dataset.haptic = "light";
+            modeEl.dataset.focusKey = "hero-mode";
+            modeEl.addEventListener("click", () => this._openSetupModal());
+          } else {
+            modeEl.className = "meta-pill";
+          }
+
           if (house.operating_mode === "full") {
             const rem = Number(budget.remaining ?? 0);
             const cap = Number(budget.daily_cap ?? 20);
             if (budget.in_priority_reserve) {
-              budgetPill.dataset.tone = "warn";
+              modeEl.dataset.tone = "warn";
             }
-            budgetPill.title = budget.in_priority_reserve
-              ? `LLM Priority Reserve Active (${rem}/${cap} credits left)`
-              : `LLM Daily Credits Remaining: ${rem}/${cap}`;
+            const labelStr = isAdmin
+              ? `Assist AI (${rem}/${cap}) — Configure`
+              : `Assist AI (${rem}/${cap})`;
+            modeEl.title = labelStr;
+            if (isAdmin) modeEl.setAttribute("aria-label", labelStr);
             const bSpan = document.createElement("span");
-            bSpan.textContent = `${rem}/${cap}`;
-            budgetPill.append(createIcon("mdi:lightning-bolt-outline"), bSpan);
+            bSpan.textContent = `AI · ${rem}/${cap}`;
+            modeEl.append(createIcon("mdi:lightning-bolt-outline"), bSpan);
           } else {
-            budgetPill.title = "100% Local Path A Mode (0 external API calls)";
+            const labelStr = isAdmin
+              ? "Built-in Local Mode — Tap to Connect Ollama or Assist LLM"
+              : "Built-in Local Storyteller";
+            modeEl.title = labelStr;
+            if (isAdmin) modeEl.setAttribute("aria-label", labelStr);
             const bSpan = document.createElement("span");
             bSpan.textContent = "Local";
-            budgetPill.append(createIcon("mdi:shield-check-outline"), bSpan);
+            modeEl.append(
+              createIcon(isAdmin ? "mdi:tune-variant" : "mdi:shield-check-outline"),
+              bSpan
+            );
           }
-          pillsWrap.appendChild(budgetPill);
+          pillsWrap.appendChild(modeEl);
         }
 
         topRow.append(titleGroup, pillsWrap);
@@ -2546,85 +4595,112 @@ class HomeChronicleCard extends HTMLElement {
       }
     }
 
-    // 2. Render MDI-First Navigation & Action Bar
+    // 2. Render MDI-First Tablist & Action Toolbar
     const navEl = this.shadowRoot.querySelector('[data-role="toolbar-nav"]');
     if (navEl) {
       navEl.replaceChildren();
 
       const tabsWrap = document.createElement("div");
       tabsWrap.className = "nav-tabs";
+      tabsWrap.setAttribute("role", "tablist");
+      tabsWrap.setAttribute("aria-label", "HomeChronicle Sections");
 
       const tabSpecs = [
         {
           id: "chronicle",
           icon: "mdi:shield-sword-outline",
-          label: "Chronicle: Streaks & Quests",
+          label: "Quests & Streaks",
           count: activeQuests.length,
         },
         {
           id: "chat",
           icon: "mdi:forum-outline",
-          label: "Appliance Group Chat",
+          label: "House Chat & Appliance Cast",
           count: visibleChat.length,
         },
         {
           id: "almanac",
           icon: "mdi:book-open-page-variant-outline",
-          label: "Almanac & Achievements",
+          label: "Almanac & Unlocked Trophies",
           count: unlockedQuests.length,
         },
       ];
 
-      for (const spec of tabSpecs) {
+      tabSpecs.forEach((spec, idx) => {
+        const isSelected = this._activeTab === spec.id;
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "tab-btn";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", String(isSelected));
+        btn.tabIndex = isSelected ? 0 : -1;
         btn.dataset.tab = spec.id;
-        btn.dataset.active = String(this._activeTab === spec.id);
+        btn.dataset.focusKey = `tab:${spec.id}`;
         btn.dataset.haptic = "light";
         btn.title = spec.label;
-        btn.setAttribute("aria-label", spec.label);
+        btn.setAttribute("aria-label", `${spec.label} (${spec.count})`);
         btn.addEventListener("click", () => {
           this._userSelectedTab = true;
           this._activeTab = spec.id;
           this._renderContent();
+        });
+        btn.addEventListener("keydown", (ev) => {
+          if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+          ev.preventDefault();
+          const dir = ev.key === "ArrowRight" ? 1 : -1;
+          const nextIdx = (idx + dir + tabSpecs.length) % tabSpecs.length;
+          this._userSelectedTab = true;
+          this._activeTab = tabSpecs[nextIdx].id;
+          this._renderContent();
+          const nextBtn = this.shadowRoot?.querySelector(
+            `[data-tab="${tabSpecs[nextIdx].id}"]`
+          );
+          nextBtn?.focus();
         });
         const countBadge = document.createElement("span");
         countBadge.className = "tab-count";
         countBadge.textContent = String(spec.count);
         btn.append(createIcon(spec.icon), countBadge);
         tabsWrap.appendChild(btn);
-      }
+      });
 
       const actionsWrap = document.createElement("div");
       actionsWrap.className = "toolbar-actions";
 
+      // Spark Pulse button (instant starter XP or daily check-in)
+      const pulseBtn = document.createElement("button");
+      pulseBtn.type = "button";
+      pulseBtn.className = "icon-action-btn";
+      pulseBtn.dataset.focusKey = "toolbar:pulse";
+      pulseBtn.dataset.sparkReady = String(Boolean(house.spark_pulse_ready));
+      pulseBtn.title = house.spark_pulse_ready
+        ? "Spark Pulse Check-In (Claim XP & Log Live Device Pulse)"
+        : "Spark Pulse Check-In (Log Live Device Pulse)";
+      pulseBtn.setAttribute("aria-label", "Trigger Spark Pulse Check-In");
+      pulseBtn.appendChild(createIcon("mdi:auto-fix"));
+      pulseBtn.addEventListener("click", () => {
+        this._handleSparkPulse();
+      });
+
+      // Shuffle Quests button (works in BOTH Local Mode and Assist/LLM Mode!)
       const rerollBtn = document.createElement("button");
       rerollBtn.type = "button";
       rerollBtn.className = "icon-action-btn";
+      rerollBtn.dataset.focusKey = "toolbar:reroll";
       rerollBtn.title =
         house.operating_mode === "full"
-          ? "Reroll LLM Quests (1 Budget Credit)"
-          : "Reroll LLM Quests (Full Mode Only)";
-      rerollBtn.setAttribute("aria-label", "Reroll LLM Quests");
+          ? "Generate or Shuffle Quests (Assist / LLM)"
+          : "Shuffle Device-Matched Spark Quests";
+      rerollBtn.setAttribute("aria-label", "Shuffle Spark Quests");
       rerollBtn.appendChild(createIcon("mdi:dice-multiple-outline"));
       rerollBtn.addEventListener("click", () => {
-        if (house.operating_mode !== "full") {
-          this._haptic("warning");
-          this._showTransientBanner("Quest reroll requires Full Mode (Assist / LLM).");
-          return;
-        }
-        if (Number(budget.remaining ?? 0) <= 0) {
-          this._haptic("warning");
-          this._showTransientBanner("Daily LLM budget reached; resets at midnight.");
-          return;
-        }
-        this._invokeBackendAction("reroll_quests", {}, "reroll_quests");
+        this._handleShuffleQuests();
       });
 
       const recapBtn = document.createElement("button");
       recapBtn.type = "button";
       recapBtn.className = "icon-action-btn";
+      recapBtn.dataset.focusKey = "toolbar:recap";
       recapBtn.title = "Generate Household Recap";
       recapBtn.setAttribute("aria-label", "Generate Household Recap");
       recapBtn.appendChild(createIcon("mdi:script-text-play-outline"));
@@ -2632,7 +4708,23 @@ class HomeChronicleCard extends HTMLElement {
         this._invokeBackendAction("trigger_weekly_recap", {}, "trigger_weekly_recap");
       });
 
-      actionsWrap.append(rerollBtn, recapBtn);
+      actionsWrap.append(pulseBtn, rerollBtn, recapBtn);
+
+      if (isAdmin) {
+        const setupBtn = document.createElement("button");
+        setupBtn.type = "button";
+        setupBtn.className = "icon-action-btn";
+        setupBtn.dataset.haptic = "light";
+        setupBtn.dataset.focusKey = "toolbar:setup";
+        setupBtn.title = "AI, Assist LLM & Household Setup";
+        setupBtn.setAttribute("aria-label", "Open AI and Household Setup");
+        setupBtn.appendChild(createIcon("mdi:tune-variant"));
+        setupBtn.addEventListener("click", () => {
+          this._openSetupModal();
+        });
+        actionsWrap.appendChild(setupBtn);
+      }
+
       navEl.append(tabsWrap, actionsWrap);
     }
 
@@ -2640,21 +4732,98 @@ class HomeChronicleCard extends HTMLElement {
     const bannerEl = this.shadowRoot.querySelector('[data-role="status-banner"]');
     if (bannerEl) {
       bannerEl.hidden = !this._statusBannerText;
+      bannerEl.dataset.tone = this._statusBannerTone || "info";
       bannerEl.textContent = this._statusBannerText;
     }
 
     // 4. Main Tab Content
     const contentEl = this.shadowRoot.querySelector('[data-role="content-scroll"]');
     if (!contentEl) return;
+    contentEl.setAttribute("role", "tabpanel");
     contentEl.replaceChildren();
+
+    // Optional guided Quick-Start & AI Setup banner for HA Admins in Lite Mode
+    const bannerDismissed =
+      this._localBannerDismissed || Boolean(setup.setup_banner_dismissed);
+    if (
+      isAdmin &&
+      this._config.show_setup_banner !== false &&
+      !bannerDismissed &&
+      house.operating_mode !== "full"
+    ) {
+      contentEl.appendChild(this._buildOnboardingCallout(house));
+    }
 
     if (this._activeTab === "chronicle") {
       this._renderChronicleTab(contentEl, streaksMap, activeQuests, unlockedQuests);
     } else if (this._activeTab === "chat") {
-      this._renderChatTab(contentEl, house, visibleChat);
+      this._renderChatTab(contentEl, house, setup, visibleChat);
     } else {
       this._renderAlmanacTab(contentEl, almanacToday, unlockedQuests, state.weekly_recap);
     }
+
+    this._lastRenderedStateSig = this._computeVisibleRenderSignature(state);
+
+    if (capturedFocusKey) {
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(capturedFocusKey)
+          : capturedFocusKey.replace(/"/g, '\\"');
+      const replacement = this.shadowRoot.querySelector(`[data-focus-key="${escaped}"]`);
+      if (replacement && typeof replacement.focus === "function") {
+        try {
+          replacement.focus({ preventScroll: true });
+        } catch (_) {
+          replacement.focus();
+        }
+      }
+    }
+  }
+
+  _buildOnboardingCallout(house) {
+    const box = document.createElement("div");
+    box.className = "onboarding-callout";
+
+    const copy = document.createElement("div");
+    copy.className = "onboarding-copy";
+    const span = document.createElement("span");
+    const devCount = Number(house.tracked_count) || 0;
+    span.textContent =
+      devCount > 0
+        ? `Watching ${devCount} device(s) locally — tap any quest to inspect, spark wand for XP, or tune to connect Ollama / Assist.`
+        : "Tap the spark wand for +75 XP, or tap tune to pick home devices & optionally connect Ollama or Home Assistant Assist.";
+    copy.append(createIcon("mdi:creation-outline"), span);
+
+    const actions = document.createElement("div");
+    actions.className = "onboarding-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "icon-action-btn subtle";
+    openBtn.dataset.haptic = "light";
+    openBtn.dataset.focusKey = "onboarding:setup";
+    openBtn.title = "Open AI & Household Setup";
+    openBtn.setAttribute("aria-label", "Open AI and Household Setup");
+    openBtn.appendChild(createIcon("mdi:tune-variant"));
+    openBtn.addEventListener("click", () => this._openSetupModal());
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "icon-action-btn subtle";
+    closeBtn.dataset.haptic = "light";
+    closeBtn.dataset.focusKey = "onboarding:close";
+    closeBtn.title = "Hide Setup Tip";
+    closeBtn.setAttribute("aria-label", "Hide Setup Tip");
+    closeBtn.appendChild(createIcon("mdi:close"));
+    closeBtn.addEventListener("click", () => {
+      this._localBannerDismissed = true;
+      this._invokeBackendAction("dismiss_setup_banner", { dismissed: true });
+      this._renderContent();
+    });
+
+    actions.append(openBtn, closeBtn);
+    box.append(copy, actions);
+    return box;
   }
 
   _renderChronicleTab(container, streaksMap, activeQuests, unlockedQuests) {
@@ -2663,15 +4832,42 @@ class HomeChronicleCard extends HTMLElement {
         (item) => item && typeof item === "object"
       );
       if (streakEntries.length > 0) {
+        const hdr = document.createElement("div");
+        hdr.className = "section-caption-row";
+        const cap = document.createElement("span");
+        cap.className = "section-caption";
+        cap.textContent = "Daily Household Streaks";
+        const hint = document.createElement("span");
+        hint.className = "section-hint";
+        hint.textContent = "Tap any streak for device checklist";
+        hdr.append(cap, hint);
+        container.appendChild(hdr);
+
         const grid = document.createElement("div");
         grid.className = "streak-grid";
 
         for (const streak of streakEntries) {
-          const chip = document.createElement("div");
+          const sid = String(streak.id || "");
+          const chip = document.createElement("button");
+          chip.type = "button";
           chip.className = "streak-chip";
+          chip.dataset.haptic = "light";
+          chip.dataset.focusKey = `streak:${sid}`;
           const isBroken = Boolean(streak.violated_today);
           chip.dataset.broken = String(isBroken);
-          chip.title = String(streak.description || streak.title || "");
+          chip.title = "Tap to view completion requirements & watched devices";
+          chip.setAttribute(
+            "aria-label",
+            `${String(streak.title || "Streak")}: ${Number(streak.current) || 0} day streak. ${String(
+              streak.how_to_complete || streak.description || ""
+            )}`
+          );
+          chip.addEventListener("click", () => {
+            this._openInspectorModal("streak", sid);
+          });
+
+          const topRow = document.createElement("div");
+          topRow.className = "streak-top-row";
 
           const iconWrap = document.createElement("div");
           iconWrap.className = "streak-icon";
@@ -2681,21 +4877,50 @@ class HomeChronicleCard extends HTMLElement {
             )
           );
 
-          const info = document.createElement("div");
-          info.className = "streak-info";
-
           const sTitle = document.createElement("div");
           sTitle.className = "streak-title";
-          sTitle.textContent = String(streak.title || streak.id || "Streak");
+          sTitle.textContent = String(streak.title || sid || "Streak");
 
-          const sDays = document.createElement("div");
+          topRow.append(iconWrap, sTitle);
+
+          const metaRow = document.createElement("div");
+          metaRow.className = "streak-meta-row";
+
+          const sDays = document.createElement("span");
           sDays.className = "streak-days";
           const cur = Number(streak.current) || 0;
           const best = Number(streak.best) || 0;
-          sDays.textContent = `${cur}d streak · Best ${best}d`;
+          sDays.textContent = `${cur}d · Best ${best}d`;
 
-          info.append(sTitle, sDays);
-          chip.append(iconWrap, info);
+          const statusPill = document.createElement("span");
+          statusPill.className = "streak-status-pill";
+          statusPill.dataset.tone = String(
+            streak.status_tone ||
+              (isBroken ? "error" : streak.completed_today ? "success" : "idle")
+          );
+          statusPill.textContent = String(
+            streak.status_label ||
+              (isBroken
+                ? "Broken Today"
+                : streak.type === "avoidance"
+                  ? "Safe Today"
+                  : streak.completed_today
+                    ? "Done Today"
+                    : "Pending")
+          );
+
+          metaRow.append(sDays, statusPill);
+
+          const howLine = document.createElement("div");
+          howLine.className = "streak-how";
+          howLine.textContent = String(
+            (isBroken && streak.last_broken_reason) ||
+              streak.how_to_complete ||
+              streak.description ||
+              ""
+          );
+
+          chip.append(topRow, metaRow, howLine);
           grid.appendChild(chip);
         }
         container.appendChild(grid);
@@ -2707,33 +4932,77 @@ class HomeChronicleCard extends HTMLElement {
       container.appendChild(this._buildUnlockCard(latest, true));
     }
 
+    const qHdr = document.createElement("div");
+    qHdr.className = "section-caption-row";
+    const qCap = document.createElement("span");
+    qCap.className = "section-caption";
+    qCap.textContent = "Active Spark Quests";
+    const qHint = document.createElement("span");
+    qHint.className = "section-hint";
+    qHint.textContent = "Tap any quest to inspect live progress";
+    qHdr.append(qCap, qHint);
+    container.appendChild(qHdr);
+
     if (activeQuests.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty-note";
+      const left = document.createElement("div");
+      left.className = "empty-note-left";
       const txt = document.createElement("span");
-      txt.textContent = "All active chronicle quests are complete.";
-      empty.append(createIcon("mdi:check-decagram-outline"), txt);
+      txt.textContent = "All active Spark Quests are complete! Tap the dice icon above to deal a fresh set.";
+      left.append(createIcon("mdi:check-decagram-outline"), txt);
+      empty.appendChild(left);
       container.appendChild(empty);
       return;
     }
 
     for (const quest of activeQuests) {
+      const qid = String(quest.id || "");
       const qCard = document.createElement("div");
       qCard.className = "quest-card";
+      qCard.tabIndex = 0;
+      qCard.setAttribute("role", "button");
+      qCard.dataset.haptic = "light";
+      qCard.dataset.focusKey = `quest:${qid}`;
+      qCard.setAttribute(
+        "aria-label",
+        `Inspect quest ${String(quest.title || "Spark Quest")}: ${String(
+          quest.how_to_complete || quest.flavor || ""
+        )}`
+      );
+      qCard.addEventListener("click", () => {
+        this._openInspectorModal("quest", qid);
+      });
+      qCard.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          this._openInspectorModal("quest", qid);
+        } else if (ev.key === " ") {
+          ev.preventDefault();
+        }
+      });
+      qCard.addEventListener("keyup", (ev) => {
+        if (ev.key === " ") {
+          ev.preventDefault();
+          this._openInspectorModal("quest", qid);
+        }
+      });
 
       const top = document.createElement("div");
       top.className = "quest-top";
 
       const titleWrap = document.createElement("div");
       titleWrap.className = "quest-title-wrap";
-      titleWrap.appendChild(
-        createIcon(
-          quest.source === "llm" ? "mdi:auto-fix" : "mdi:compass-rose"
-        )
-      );
+      const qIcon =
+        qid === "core_first_spark"
+          ? "mdi:flash-outline"
+          : quest.source === "llm"
+            ? "mdi:auto-fix"
+            : "mdi:compass-rose";
+      titleWrap.appendChild(createIcon(qIcon));
       const qTitle = document.createElement("span");
       qTitle.className = "quest-title";
-      qTitle.textContent = String(quest.title || "Household Quest");
+      qTitle.textContent = String(quest.title || "Spark Quest");
       titleWrap.appendChild(qTitle);
 
       const badges = document.createElement("div");
@@ -2751,29 +5020,84 @@ class HomeChronicleCard extends HTMLElement {
 
       badges.append(rarityPill, xpPill);
 
-      if (quest.source === "llm" && quest.id) {
+      if (quest.source === "llm" && qid) {
         const dismissBtn = document.createElement("button");
         dismissBtn.type = "button";
         dismissBtn.className = "icon-action-btn subtle";
         dismissBtn.dataset.haptic = "heavy";
-        dismissBtn.title = "Dismiss LLM Quest";
+        dismissBtn.dataset.focusKey = `quest-dismiss:${qid}`;
+        dismissBtn.title = "Dismiss AI Quest";
         dismissBtn.setAttribute("aria-label", `Dismiss ${String(quest.title || "quest")}`);
         dismissBtn.appendChild(createIcon("mdi:close-circle-outline"));
-        dismissBtn.addEventListener("click", () => {
-          this._invokeBackendAction("dismiss_quest", { quest_id: String(quest.id) });
+        dismissBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this._invokeBackendAction("dismiss_quest", { quest_id: qid });
         });
         badges.appendChild(dismissBtn);
       }
 
       top.append(titleWrap, badges);
 
-      const flavor = document.createElement("div");
-      flavor.className = "quest-flavor";
-      flavor.textContent = String(quest.flavor || "");
+      const howBox = document.createElement("div");
+      howBox.className = "quest-how-box";
+      const howTxt = document.createElement("span");
+      howTxt.textContent = String(
+        quest.how_to_complete || quest.flavor || "Complete the household device trigger."
+      );
+      howBox.append(createIcon("mdi:check-circle-outline"), howTxt);
+
+      qCard.append(top);
+
+      if (quest.flavor && quest.how_to_complete && quest.flavor !== quest.how_to_complete) {
+        const flavor = document.createElement("div");
+        flavor.className = "quest-flavor";
+        flavor.textContent = String(quest.flavor);
+        qCard.appendChild(flavor);
+      }
+
+      qCard.appendChild(howBox);
+
+      const matched = Array.isArray(quest.matched_devices) ? quest.matched_devices : [];
+      if (matched.length > 0) {
+        const devRow = document.createElement("div");
+        devRow.className = "quest-devices-row";
+        for (const dev of matched.slice(0, 3)) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "device-mini-chip";
+          chip.dataset.haptic = "light";
+          chip.dataset.focusKey = `qdev:${qid}:${String(dev.entity_id)}`;
+          chip.title = `Inspect ${String(dev.alias || dev.entity_id)}`;
+          chip.setAttribute(
+            "aria-label",
+            `Inspect ${String(dev.alias || dev.entity_id)} (${String(dev.state || "unknown")})`
+          );
+          const nm = document.createElement("span");
+          nm.textContent = String(dev.alias || dev.entity_id);
+          const st = document.createElement("span");
+          st.className = "device-mini-state";
+          st.textContent = `· ${String(dev.state || "unknown")}`;
+          chip.append(createIcon(dev.icon || "mdi:cube-outline"), nm, st);
+          chip.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            dispatchHaMoreInfo(this, String(dev.entity_id));
+          });
+          devRow.appendChild(chip);
+        }
+        if (matched.length > 3) {
+          const more = document.createElement("span");
+          more.className = "section-hint";
+          more.textContent = `+${matched.length - 3} more`;
+          devRow.appendChild(more);
+        }
+        qCard.appendChild(devRow);
+      }
 
       const curP = Math.max(0, Number(quest.progress?.current) || 0);
       const tgtP = Math.max(1, Number(quest.progress?.target) || 1);
-      const pct = Math.min(100, Math.round((curP / tgtP) * 100));
+      const pct = Number.isFinite(Number(quest.progress_pct))
+        ? Math.min(100, Math.max(0, Number(quest.progress_pct)))
+        : Math.min(100, Math.round((curP / tgtP) * 100));
 
       const progRow = document.createElement("div");
       progRow.className = "quest-progress-row";
@@ -2787,10 +5111,10 @@ class HomeChronicleCard extends HTMLElement {
 
       const progLbl = document.createElement("span");
       progLbl.className = "quest-progress-label";
-      progLbl.textContent = `${curP}/${tgtP}`;
+      progLbl.textContent = String(quest.progress_label || `${curP} / ${tgtP}`);
 
       progRow.append(progBar, progLbl);
-      qCard.append(top, flavor, progRow);
+      qCard.appendChild(progRow);
       container.appendChild(qCard);
     }
   }
@@ -2808,7 +5132,7 @@ class HomeChronicleCard extends HTMLElement {
     const titleSpan = document.createElement("span");
     titleSpan.className = "quest-title";
     titleSpan.textContent = isLatestBanner
-      ? `Latest: ${String(unlock.title || "Achievement")}`
+      ? `Latest Trophy: ${String(unlock.title || "Achievement")}`
       : String(unlock.title || "Achievement");
     titleWrap.appendChild(titleSpan);
 
@@ -2829,23 +5153,63 @@ class HomeChronicleCard extends HTMLElement {
     return card;
   }
 
-  _renderChatTab(container, house, visibleChat) {
+  _renderChatTab(container, house, setup, visibleChat) {
+    const castMembers = Array.isArray(setup?.cast_members) ? setup.cast_members : [];
+    if (castMembers.length > 0) {
+      const strip = document.createElement("div");
+      strip.className = "cast-strip";
+      for (const member of castMembers) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "cast-chip";
+        chip.dataset.haptic = "light";
+        chip.dataset.focusKey = `cast:${String(member.entity_id)}`;
+        const accent = String(member.accent_color || "").trim();
+        if (HEX_COLOR_RE.test(accent)) {
+          chip.style.setProperty("--avatar-accent", accent);
+        }
+        chip.title = `${String(member.name)} · ${String(member.role || "Cast")} — Tap to inspect device`;
+        chip.setAttribute("aria-label", `Inspect ${String(member.name)}`);
+        const dot = document.createElement("span");
+        dot.className = "cast-chip-dot";
+        dot.appendChild(createIcon(member.avatar || "mdi:robot-happy-outline"));
+        const nm = document.createElement("span");
+        nm.textContent = String(member.name || member.entity_id);
+        const role = document.createElement("span");
+        role.className = "cast-chip-role";
+        role.textContent = member.role ? `· ${String(member.role)}` : "";
+        chip.append(dot, nm, role);
+        chip.addEventListener("click", () => {
+          dispatchHaMoreInfo(this, String(member.entity_id));
+        });
+        strip.appendChild(chip);
+      }
+      container.appendChild(strip);
+    }
+
     if (house.operating_mode !== "full") {
       const modeNotice = document.createElement("div");
       modeNotice.className = "empty-note";
+      const left = document.createElement("div");
+      left.className = "empty-note-left";
       const span = document.createElement("span");
       span.textContent =
-        "Lite Mode active: showing local Home Narrator dispatches. Enable Full Mode in Integration Options for multi-appliance Group Chat banter.";
-      modeNotice.append(createIcon("mdi:information-outline"), span);
+        "Local Appliance Quips active! Connect Ollama or an Assist LLM via the tune icon anytime for multi-appliance AI banter threads.";
+      left.append(createIcon("mdi:sparkles"), span);
+      modeNotice.appendChild(left);
       container.appendChild(modeNotice);
     }
 
     if (visibleChat.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty-note";
+      const left = document.createElement("div");
+      left.className = "empty-note-left";
       const txt = document.createElement("span");
-      txt.textContent = "No active messages in the household ledger.";
-      empty.append(createIcon("mdi:chat-sleep-outline"), txt);
+      txt.textContent =
+        "House Chat is quiet — tap the spark wand above to log a live device pulse!";
+      left.append(createIcon("mdi:chat-sleep-outline"), txt);
+      empty.appendChild(left);
       container.appendChild(empty);
       return;
     }
@@ -2892,8 +5256,12 @@ class HomeChronicleCard extends HTMLElement {
         dismissBtn.type = "button";
         dismissBtn.className = "icon-action-btn subtle";
         dismissBtn.dataset.haptic = "light";
+        dismissBtn.dataset.focusKey = `chat-dismiss:${String(msg.id)}`;
         dismissBtn.title = "Dismiss Message";
-        dismissBtn.setAttribute("aria-label", "Dismiss Message");
+        dismissBtn.setAttribute(
+          "aria-label",
+          `Dismiss message from ${String(msg.sender_name || "Home Narrator")}`
+        );
         dismissBtn.appendChild(createIcon("mdi:eye-off-outline"));
         dismissBtn.addEventListener("click", () => {
           this._invokeBackendAction("dismiss_chat_message", {
@@ -2966,10 +5334,13 @@ class HomeChronicleCard extends HTMLElement {
     } else {
       const note = document.createElement("div");
       note.className = "empty-note";
+      const left = document.createElement("div");
+      left.className = "empty-note-left";
       const txt = document.createElement("span");
       txt.textContent =
         "Midnight Almanac snapshots build automatically over time without relying on Recorder history.";
-      note.append(createIcon("mdi:book-clock-outline"), txt);
+      left.append(createIcon("mdi:book-clock-outline"), txt);
+      note.appendChild(left);
       container.appendChild(note);
     }
 
@@ -3094,20 +5465,36 @@ class HomeChronicleCard extends HTMLElement {
     const now = Date.now();
     this._localOverrideUpdatedAt = now;
     if (isAdmin) {
-      writeLocalAdminLockOverride(cardId, Boolean(this._config.admin_lock), this._baseSig, now);
+      const nextAdminLock = Boolean(this._config.admin_lock);
+      writeLocalAdminLockOverride(cardId, nextAdminLock, this._baseSig, now);
       if (
-        Boolean(this._config.admin_lock) !== prevLock &&
+        nextAdminLock !== prevLock &&
         cardId !== "__forge_admin_lock_probe" &&
         this._hass &&
         typeof this._hass.callWS === "function"
       ) {
+        this._pendingAdminLockValue = nextAdminLock;
         Promise.resolve(
           this._hass.callWS({
             type: `${DOMAIN}/mutate`,
             action: "update_global_settings",
-            payload: { admin_lock: Boolean(this._config.admin_lock) },
+            payload: { admin_lock: nextAdminLock },
+            op_id: `admin_lock_${now}_${Math.random().toString(36).slice(2, 7)}`,
           })
-        ).catch(() => {});
+        )
+          .then((res) => {
+            if (this._pendingAdminLockValue === nextAdminLock) {
+              this._pendingAdminLockValue = null;
+            }
+            if (res && res.state && res.state.house) {
+              this._handleIncomingBackendState(res.state);
+            }
+          })
+          .catch(() => {
+            if (this._pendingAdminLockValue === nextAdminLock) {
+              this._pendingAdminLockValue = null;
+            }
+          });
       }
     }
     writeLocalConfigOverride(cardId, this._config, this._baseSig, now);
@@ -3252,17 +5639,18 @@ if (!window.customCards.some((card) => card.type === CARD_TAG)) {
     name: CARD_TITLE,
     description: CARD_DESCRIPTION,
     preview: true,
+    documentationURL: "https://github.com/neural-tinker/forge-ha",
   });
 }
 
 if (typeof window !== "undefined") {
   window.__forgeHaLoggedCards = window.__forgeHaLoggedCards || new Set();
-  if (!window.__forgeHaLoggedCards.has(CARD_TAG)) {
-    window.__forgeHaLoggedCards.add(CARD_TAG);
+  if (!window.__forgeHaLoggedCards.has("home-chronicle")) {
+    window.__forgeHaLoggedCards.add("home-chronicle");
     console.info(
-      `%c ${CARD_TITLE} %c v${CARD_VERSION} `,
-      "background:#03a9f4;color:#ffffff;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
-      "background:#212121;color:#ffffff;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
+      `%c ${"HomeChronicle"} %c v1.0.1 `,
+      "background:#0ea5e9;color:#082f49;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
+      "background:#1e293b;color:#f8fafc;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
     );
   }
 }

@@ -7,11 +7,13 @@ from typing import Any
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .config_flow import merge_entry_config
 from .const import (
+    CARD_TITLE,
     CONF_DAILY_LLM_CAP,
     CONF_OPERATING_MODE,
     CONF_QUIET_HOURS_END,
@@ -23,10 +25,26 @@ from .const import (
     DOMAIN,
     MODE_FULL,
     PRIORITY_RESERVE_RATIO,
+    VERSION,
     compute_level_from_xp,
 )
 from .notifications import is_quiet_hours_active
 from .storage import HomeChronicleStoreManager
+
+PARALLEL_UPDATES = 0
+
+
+def build_chronicle_device_info(entry: ConfigEntry | None = None) -> DeviceInfo:
+    """Return shared HomeChronicle service DeviceInfo (`WBI-COORDINATOR-ENTITIES`)."""
+    ident = entry.entry_id if entry is not None else DOMAIN
+    return DeviceInfo(
+        identifiers={(DOMAIN, ident)},
+        name=CARD_TITLE,
+        manufacturer="Neural Tinker",
+        model="Household RPG & Lore Observer",
+        sw_version=VERSION,
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 async def async_setup_entry(
@@ -35,8 +53,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up HomeChronicle sensors for a config entry."""
-    domain_data = hass.data[DOMAIN]
-    store: HomeChronicleStoreManager = domain_data["manager"]
+    runtime = getattr(entry, "runtime_data", None)
+    store: HomeChronicleStoreManager = (
+        runtime.manager if runtime is not None else hass.data[DOMAIN]["manager"]
+    )
     async_add_entities(
         [
             HomeChronicleHouseLevelSensor(entry, store),
@@ -49,6 +69,7 @@ async def async_setup_entry(
 class _BaseHomeChronicleSensor(SensorEntity):
     """Shared base class subscribing to `HomeChronicleStoreManager` updates."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
 
     def __init__(
@@ -66,6 +87,7 @@ class _BaseHomeChronicleSensor(SensorEntity):
         self._attr_unique_id = f"{DOMAIN}_{object_key}"
         self._attr_name = friendly_name
         self._attr_icon = icon
+        self._attr_device_info = build_chronicle_device_info(entry)
         self.entity_id = f"sensor.{DOMAIN}_{object_key}"
 
     async def async_added_to_hass(self) -> None:
@@ -94,7 +116,7 @@ class HomeChronicleHouseLevelSensor(_BaseHomeChronicleSensor):
             entry,
             store,
             "house_level",
-            "HomeChronicle House Level",
+            "House Level",
             "mdi:shield-crown-outline",
         )
 
@@ -133,7 +155,7 @@ class HomeChronicleLatestUnlockSensor(_BaseHomeChronicleSensor):
             entry,
             store,
             "latest_unlock",
-            "HomeChronicle Latest Unlock",
+            "Latest Unlock",
             "mdi:trophy-award",
         )
 
@@ -173,7 +195,7 @@ class HomeChronicleLlmBudgetSensor(_BaseHomeChronicleSensor):
             entry,
             store,
             "llm_budget_remaining",
-            "HomeChronicle LLM Budget Remaining",
+            "LLM Budget Remaining",
             "mdi:lightning-bolt-outline",
         )
 

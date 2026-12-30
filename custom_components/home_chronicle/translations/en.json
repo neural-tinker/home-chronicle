@@ -2,17 +2,21 @@
   "config": {
     "step": {
       "user": {
-        "title": "HomeChronicle Mode and AI Engine",
-        "description": "Set up HomeChronicle as a passive household RPG observer. Choose Lite Mode for 100 percent local zero-API chronicles, or Full Mode to connect a Home Assistant Assist conversation agent.",
+        "title": "HomeChronicle Mode and AI Setup",
+        "description": "Start right away with Built-in Local Storyteller (no external AI needed — includes local Spark Quests, streaks, and appliance quips), or pick an Assist / Local LLM agent (such as Ollama, OpenAI, or Gemini added under Settings, Devices and Services). You can switch or connect an LLM later anytime directly from the HomeChronicle card.",
         "data": {
           "house_name": "Household Name",
-          "operating_mode": "Operating Mode",
-          "conversation_agent_id": "Conversation Agent ID (Full Mode)"
+          "operating_mode": "Storyteller Engine",
+          "conversation_agent_id": "Assist or Local LLM Conversation Agent (Full Mode only)"
+        },
+        "data_description": {
+          "operating_mode": "Built-in Local runs 100 percent offline with zero API calls. Assist or Local LLM Mode connects an Ollama or Home Assistant Assist conversation agent for dynamic AI banter and custom quests.",
+          "conversation_agent_id": "To use a local LLM like Ollama: first add the Ollama integration in Home Assistant Settings, Devices and Services, then select it here."
         }
       },
       "persona": {
         "title": "Narrator Voice and Quiet Hours",
-        "description": "Choose the narrator personality, quiet hours window that mutes push notifications, and an optional notify service.",
+        "description": "Choose your narrator personality, set a Quiet Hours window that mutes push notifications overnight, and optionally pick a notify service.",
         "data": {
           "narrator_persona": "Narrator Persona",
           "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
@@ -22,20 +26,20 @@
         }
       },
       "entities": {
-        "title": "Smart Entity Review",
-        "description": "Review the pre-selected priority household entities. HomeChronicle listens strictly to your approved list.",
+        "title": "Smart Device Selection",
+        "description": "Review the auto-discovered household devices that power your Spark Quests, streaks, and appliance cast. HomeChronicle listens strictly to your approved list.",
         "data": {
-          "tracked_entities": "Tracked Household Entities"
+          "tracked_entities": "Tracked Household Devices"
         }
       },
       "roster": {
         "title": "Household Roster and Privacy",
-        "description": "Assign a 3-tier privacy guardrail for each discovered person entity (roast_me, dashboard_only, or ghost)."
+        "description": "Choose a privacy guardrail for each discovered person entity. Everyone defaults to Dashboard Only unless they explicitly opt into playful banter."
       }
     },
     "error": {
-      "agent_required": "A Conversation Agent ID is required in Full Mode.",
-      "cannot_connect_agent": "Could not reach the specified conversation agent within the timeout.",
+      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Storyteller.",
+      "cannot_connect_agent": "Could not reach the selected Conversation Agent within 5 seconds. Confirm the agent integration (for example Ollama) is running.",
       "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
       "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00)."
     },
@@ -47,36 +51,53 @@
     "step": {
       "init": {
         "title": "HomeChronicle Settings",
-        "description": "Select a configuration section to manage.",
+        "description": "Connect a Local LLM (Ollama) or Home Assistant Assist agent, adjust tracked devices, or customize your appliance cast.",
         "menu_options": {
-          "entities_aliases": "Manage Tracked Entities and Lore Aliases",
-          "cast_personas": "Cast and Appliance Group Chat Personas",
-          "narrator_privacy": "Narrator Voice, Quiet Hours and Privacy",
-          "rate_limits": "LLM Rate Limits and Quotas"
+          "ai_setup": "Local and Assist LLM Setup",
+          "entities_aliases": "Manage Tracked Devices and Lore Aliases",
+          "cast_personas": "Appliance Cast and Auto-Cast Personas",
+          "narrator_privacy": "Quiet Hours, Notifications and Household Privacy",
+          "rate_limits": "LLM Budget Cap and Cooldowns"
+        }
+      },
+      "ai_setup": {
+        "title": "Local and Assist LLM Setup",
+        "description": "How to connect a Local LLM or Assist agent: 1) In Home Assistant Settings, Devices and Services, add Ollama (local LLM) or an AI conversation integration such as OpenAI or Google Gemini. 2) Switch Storyteller Engine below to Assist or Local LLM Mode and pick that agent from the Conversation Agent dropdown. Or keep Built-in Local Storyteller for zero-API local quests and appliance quips.",
+        "data": {
+          "operating_mode": "Storyteller Engine",
+          "conversation_agent_id": "Assist or Local LLM Conversation Agent",
+          "narrator_persona": "Narrator Persona",
+          "custom_persona_prompt": "Custom Persona Prompt (used when Custom Persona is selected)",
+          "auto_cast_appliances": "Automatically Cast Tracked Appliances with Built-in Personas"
+        },
+        "data_description": {
+          "conversation_agent_id": "Pick your Ollama, LocalAI, OpenAI, Gemini, or Home Assistant Assist conversation agent.",
+          "auto_cast_appliances": "Automatically gives tracked doors, locks, thermostats, fridges, lights, and appliances playful nicknames and icons without writing JSON."
         }
       },
       "entities_aliases": {
-        "title": "Tracked Entities and Lore Aliases",
-        "description": "Select tracked entities and optionally assign friendly lore aliases (one entity_id: Friendly Name per line).",
+        "title": "Tracked Devices and Lore Aliases",
+        "description": "Select which devices count toward Spark Quests and streaks, and optionally assign friendly nicknames (one entity_id: Friendly Name per line).",
         "data": {
-          "tracked_entities": "Tracked Entities",
-          "aliases_text": "Lore Aliases (entity_id: Friendly Name)"
+          "tracked_entities": "Tracked Devices",
+          "aliases_text": "Friendly Nicknames (entity_id: Friendly Name)"
         }
       },
       "cast_personas": {
-        "title": "Cast and Group Chat Personas",
-        "description": "Configure up to 10 appliance Cast Members as a JSON list of objects with entity_id, name, persona, avatar, and accent_color.",
+        "title": "Appliance Cast and Group Chat Personas",
+        "description": "When Auto-Cast is enabled, HomeChronicle automatically casts your tracked appliances with matching icons and personalities. Advanced users can optionally override up to 10 cast entries as a JSON array.",
         "data": {
-          "chronicle_chime_in": "Allow HomeChronicle to Chime In on Group Chat Threads",
-          "cast_members_json": "Cast Members JSON"
+          "auto_cast_appliances": "Automatically Cast Tracked Appliances",
+          "chronicle_chime_in": "Allow Home Narrator to Chime In on House Chat Threads",
+          "cast_members_json": "Optional Custom Cast Overrides JSON (leave blank to use Auto-Cast)"
         }
       },
       "narrator_privacy": {
-        "title": "Narrator Voice and Household Privacy",
-        "description": "Adjust operating mode, narrator voice, quiet hours, optional notify target, and person privacy tiers.",
+        "title": "Narrator Voice, Quiet Hours and Household Privacy",
+        "description": "Adjust operating mode, narrator voice, overnight quiet hours, optional push notify service, and person privacy tiers.",
         "data": {
-          "operating_mode": "Operating Mode",
-          "conversation_agent_id": "Conversation Agent ID",
+          "operating_mode": "Storyteller Engine",
+          "conversation_agent_id": "Assist or Local LLM Conversation Agent",
           "narrator_persona": "Narrator Persona",
           "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
           "quiet_hours_start": "Quiet Hours Start (HH:MM)",
@@ -86,22 +107,22 @@
       },
       "rate_limits": {
         "title": "LLM Rate Limits and Quotas",
-        "description": "Tune the 4-layer LLM governor, 80/20 priority reserve budget, event batching window, and timeout fallback.",
+        "description": "Tune the 4-layer LLM budget governor, 80/20 priority reserve for achievements and recaps, event batching window, and timeout fallback.",
         "data": {
           "daily_llm_cap": "Daily LLM Call Cap (5-100)",
           "global_banter_cooldown_min": "Global Banter Cooldown (minutes)",
-          "per_entity_cooldown_min": "Per-Entity Banter Cooldown (minutes)",
+          "per_entity_cooldown_min": "Per-Device Banter Cooldown (minutes)",
           "batch_window_sec": "Event Batching Window (seconds)",
           "llm_timeout_sec": "LLM Request Timeout (seconds)"
         }
       }
     },
     "error": {
-      "agent_required": "A Conversation Agent ID is required in Full Mode.",
-      "cannot_connect_agent": "Could not reach the specified conversation agent within the timeout.",
+      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Storyteller.",
+      "cannot_connect_agent": "Could not reach the selected Conversation Agent within 5 seconds. Confirm the agent integration (for example Ollama) is running.",
       "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
       "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00).",
-      "invalid_cast_json": "Enter a valid JSON array of cast member objects."
+      "invalid_cast_json": "Enter a valid JSON array of cast member objects, or leave blank to use Auto-Cast."
     }
   }
 }

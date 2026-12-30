@@ -3,8 +3,8 @@
   "domain": "home_chronicle",
   "target_type": "integration",
   "card_title": "HomeChronicle",
-  "card_description": "Household RPG streaks, achievements, On This Day almanac, and Appliance Group Chat.",
-  "version": "1.0.0",
+  "card_description": "Self-contained **Home Assistant Custom Integration + Companion Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.1`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real household device transitions into crystal-clear **Spark Quests**, daily Habit & Guard streaks, a Recorder-independent `\"On This Day\"` almanac, and lively Appliance House Chat.",
+  "version": "1.0.1",
   "github_owner": "neural-tinker",
   "repo_name": "home-chronicle",
   "repo_url": "https://github.com/neural-tinker/home-chronicle",
@@ -22,7 +22,21 @@
       ]
     }
   ],
-  "extra_entities": {},
+  "extra_entities": {
+    "binary_sensor.front_door": {
+      "state": "off",
+      "attributes": {
+        "friendly_name": "Front Door",
+        "device_class": "occupancy"
+      }
+    },
+    "lock.front_lock": {
+      "state": "locked",
+      "attributes": {
+        "friendly_name": "Front Lock"
+      }
+    }
+  },
   "services": {
     "dismiss_quest": {
       "name": "Dismiss Quest",
@@ -40,8 +54,8 @@
       }
     },
     "reroll_quests": {
-      "name": "Reroll Quests",
-      "description": "Trigger a guarded Assist / LLM quest refresh consuming 1 priority budget credit.",
+      "name": "Shuffle or Reroll Quests",
+      "description": "Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode.",
       "fields": {}
     },
     "dismiss_chat_message": {
@@ -63,14 +77,17 @@
       "name": "Trigger Weekly Recap",
       "description": "Generate a structured Household RPG Recap summary.",
       "fields": {}
+    },
+    "spark_pulse": {
+      "name": "Trigger Spark Pulse Check-In",
+      "description": "Complete the First Spark starter quest or log a live household appliance pulse check-in.",
+      "fields": {}
     }
   },
   "ws_commands": [
     "home_chronicle/get_state",
     "home_chronicle/subscribe",
     "home_chronicle/mutate",
-    "home_chronicle/chat/subscribe",
-    "home_chronicle/chat/dismiss",
     "home_chronicle/household_users"
   ],
   "initial_integration_state": {

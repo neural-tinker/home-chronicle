@@ -1,32 +1,46 @@
-"""Shadow Observer engine: filtered listener, 5s flap filter, streaks, and 5 quest primitives."""
+"""Shadow Observer engine: filtered listener, 5s flap filter, streaks, local quips, and Spark Pulse."""
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date, datetime
 import logging
 from typing import Any
 
 from jinja2.sandbox import SandboxedEnvironment
 
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .const import (
     BUS_EVENT_LORE_TRIGGERED,
+    CONF_AUTO_CAST_APPLIANCES,
+    CONF_CAST_MEMBERS,
     CONF_HOUSE_NAME,
     CONF_NARRATOR_PERSONA,
     CONF_OPERATING_MODE,
     CONF_TRACKED_ENTITIES,
     CORE_STREAK_DEFINITIONS,
+    DAILY_SPARK_PULSE_BONUS_XP,
+    DEFAULT_AUTO_CAST_APPLIANCES,
     DEFAULT_HOUSE_NAME,
     DEFAULT_NARRATOR_PERSONA,
     DEFAULT_OPERATING_MODE,
     EVENT_TYPE_ACHIEVEMENT_UNLOCKED,
     EVENT_TYPE_ON_THIS_DAY,
     FLAP_DEBOUNCE_SEC,
+    LOCAL_QUIP_COOLDOWN_SEC,
     MODE_FULL,
     PERSONA_LABELS,
     PERSONA_OFF,
@@ -36,6 +50,13 @@ from .const import (
     PRIMITIVE_STREAK_DAYS,
     PRIMITIVE_TIME_WINDOW_EVENT,
     STREAK_FREEZE_HOURS,
+)
+from .discovery import (
+    build_auto_cast_member,
+    infer_effective_device_class,
+    resolve_effective_cast_members,
+    rule_matches_entity,
+    streak_matches_entity,
 )
 from .llm import HomeChronicleLlmGovernor
 from .notifications import NotificationGatekeeper, parse_hhmm
@@ -59,6 +80,42 @@ _LOCAL_WEEKLY_RECAP_TEMPLATE = _JINJA_ENV.from_string(
     "{{ active_streaks }} active streak(s) and {{ unlocked_count }} chronicle achievement(s) unlocked."
 )
 
+_LOCAL_QUIP_TEMPLATES: dict[str, Any] = {
+    "Frost Keeper": _JINJA_ENV.from_string(
+        "{{ alias }} reports a quick door check ({{ to_state }}) — keeping snacks frosty for {{ house_name }}."
+    ),
+    "Brew Alchemist": _JINJA_ENV.from_string(
+        "{{ alias }} clocked {{ to_state }}{{ unit_suffix }} — alchemy is officially underway."
+    ),
+    "Suds Captain": _JINJA_ENV.from_string(
+        "{{ alias }} shifted to {{ to_state }}{{ unit_suffix }} on laundry & dish duty."
+    ),
+    "Keymaster": _JINJA_ENV.from_string(
+        "{% if to_state == 'locked' %}Deadbolt engaged on {{ alias }} — the perimeter stands secure."
+        "{% else %}{{ alias }} switched to {{ to_state }} — standing by at the threshold.{% endif %}"
+    ),
+    "Hearth Keeper": _JINJA_ENV.from_string(
+        "{{ alias }} adjusted to {{ to_state }} — keeping {{ house_name }} right in the comfort zone."
+    ),
+    "Threshold Warden": _JINJA_ENV.from_string(
+        "{% if to_state in ['on', 'open'] %}{{ alias }} swung open — fresh footsteps in the chronicle!"
+        "{% else %}{{ alias }} settled shut — all quiet along the entryway.{% endif %}"
+    ),
+    "Stage Director": _JINJA_ENV.from_string(
+        "{{ alias }} is now {{ to_state }} — cueing the household atmosphere."
+    ),
+    "Lumen Sprite": _JINJA_ENV.from_string(
+        "{% if to_state == 'on' %}{{ alias }} sparked bright — setting the scene!"
+        "{% else %}{{ alias }} dimmed off — saving sparks for later.{% endif %}"
+    ),
+    "Watt Watcher": _JINJA_ENV.from_string(
+        "{{ alias }} registered {{ to_state }}{{ unit_suffix }} across the home grid."
+    ),
+    "default": _JINJA_ENV.from_string(
+        "{{ alias }} checked in at '{{ to_state }}'{{ unit_suffix }} for the {{ house_name }} ledger."
+    ),
+}
+
 
 def _is_time_in_window(current_dt: datetime, start_str: str, end_str: str) -> bool:
     """Return True when `current_dt` local time lies within `[start_str, end_str]`."""
@@ -78,7 +135,7 @@ def _state_device_class(state: State | None) -> str:
 
 
 class HomeChronicleEngine:
-    """Passive Shadow Observer evaluating streaks, midnight rollovers, and 5 quest primitives."""
+    """Passive Shadow Observer evaluating streaks, midnight rollovers, quests, and local quips."""
 
     def __init__(
         self,
@@ -105,7 +162,20 @@ class HomeChronicleEngine:
         self._count_windows: dict[str, deque[float]] = {}
         self._last_event_ts_by_entity: dict[str, tuple[str, float]] = {}
         self._daily_climate_changes = 0
+        self._inflight_tasks: set[asyncio.Task[Any]] = set()
+        self._stopped = False
         self._lore_listeners: set[Callable[[str, dict[str, Any]], None]] = set()
+
+    @callback
+    def _spawn_task(self, coro: Any) -> asyncio.Task[Any] | None:
+        """Spawn a tracked background task so `async_stop()` cancels and awaits it."""
+        if self._stopped:
+            coro.close()
+            return None
+        task: asyncio.Task[Any] = self.hass.async_create_task(coro)
+        self._inflight_tasks.add(task)
+        task.add_done_callback(self._inflight_tasks.discard)
+        return task
 
     @callback
     def async_subscribe_lore_events(
@@ -122,6 +192,8 @@ class HomeChronicleEngine:
 
     def _emit_lore_event(self, event_type: str, payload: dict[str, Any]) -> None:
         """Emit structured lore event to both HA EventEntity subscribers and event bus."""
+        if self._stopped:
+            return
         persona = str(self._config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
         if persona == PERSONA_OFF:
             return
@@ -133,11 +205,13 @@ class HomeChronicleEngine:
         )
 
     def update_config(self, config: dict[str, Any]) -> None:
-        """Apply merged Config Entry `data` + `options` and refresh filtered state listener."""
+        """Apply merged Config Entry `data` + `options`, sync quests, and refresh listener."""
         self._config = dict(config)
         self.store.set_runtime_config(self._config)
         self.llm.update_config(self._config)
-        self._refresh_filtered_listener()
+        self.store.sync_active_core_quests_for_tracked(self._tracked_map())
+        if not self._stopped:
+            self._refresh_filtered_listener()
 
     def _tracked_map(self) -> dict[str, str]:
         raw = self._config.get(CONF_TRACKED_ENTITIES)
@@ -151,6 +225,9 @@ class HomeChronicleEngine:
             self._state_listener_unsub()
             self._state_listener_unsub = None
 
+        if self._stopped:
+            return
+
         tracked_ids = sorted(self._tracked_map().keys())
         if not tracked_ids:
             return
@@ -163,12 +240,21 @@ class HomeChronicleEngine:
 
     async def async_start(self, *, now: datetime | None = None) -> None:
         """Run startup midnight catch-up/freeze check and recover in-flight durations."""
+        self._stopped = False
+        self._daily_climate_changes = int(
+            (self.store.data.get("daily_aggregates") or {}).get("climate_changes") or 0
+        )
+        self.store.sync_active_core_quests_for_tracked(self._tracked_map())
         await self.async_check_midnight_rollover(now=now)
+        self._daily_climate_changes = int(
+            (self.store.data.get("daily_aggregates") or {}).get("climate_changes") or 0
+        )
         await self.async_recover_inflight_durations(now=now)
         self._refresh_filtered_listener()
 
     async def async_stop(self) -> None:
-        """Cancel all filtered state listeners, flap timers, and duration timers."""
+        """Cancel all filtered state listeners, timers, and in-flight tasks."""
+        self._stopped = True
         if self._state_listener_unsub is not None:
             self._state_listener_unsub()
             self._state_listener_unsub = None
@@ -186,11 +272,21 @@ class HomeChronicleEngine:
             unsub()
         self._avoidance_timers.clear()
 
+        pending = [t for t in list(self._inflight_tasks) if not t.done()]
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with suppress(asyncio.CancelledError):
+                await task
+        self._inflight_tasks.clear()
+
     @callback
     def _async_handle_raw_state_event(
         self, event: Event[EventStateChangedData]
     ) -> None:
         """Apply 5-second flap/debounce filter before processing an entity state transition."""
+        if self._stopped:
+            return
         entity_id = event.data.get("entity_id")
         old_state = event.data.get("old_state")
         new_state = event.data.get("new_state")
@@ -214,7 +310,7 @@ class HomeChronicleEngine:
             baseline = self._flap_baseline_state.pop(entity_id, None)
             if baseline == new_val:
                 return
-            self.hass.async_create_task(
+            self._spawn_task(
                 self.async_ingest_settled_state(entity_id, baseline, new_state)
             )
             return
@@ -223,13 +319,15 @@ class HomeChronicleEngine:
         def _on_settled(_fired_at: datetime) -> None:
             self._flap_timers.pop(entity_id, None)
             baseline = self._flap_baseline_state.pop(entity_id, None)
+            if self._stopped:
+                return
             current = self.hass.states.get(entity_id) or new_state
             if current is None:
                 return
             cur_val = str(current.state or "").strip()
             if cur_val.lower() in {"", "unavailable", "unknown"} or cur_val == baseline:
                 return
-            self.hass.async_create_task(
+            self._spawn_task(
                 self.async_ingest_settled_state(entity_id, baseline, current)
             )
 
@@ -245,7 +343,9 @@ class HomeChronicleEngine:
         *,
         now: datetime | None = None,
     ) -> None:
-        """Process a settled state change across daily aggregates, streaks, quests, and batching."""
+        """Process a settled state change across daily aggregates, streaks, quests, and chat."""
+        if self._stopped:
+            return
         tracked = self._tracked_map()
         if entity_id not in tracked:
             return
@@ -254,7 +354,7 @@ class HomeChronicleEngine:
         cur_ts = cur_dt.timestamp()
         new_val = str(new_state.state)
         domain = entity_id.split(".", 1)[0].lower()
-        dc = _state_device_class(new_state)
+        dc = infer_effective_device_class(entity_id, new_state)
         alias = tracked.get(entity_id) or entity_id
 
         self._last_event_ts_by_entity[entity_id] = (new_val.lower(), cur_ts)
@@ -266,8 +366,8 @@ class HomeChronicleEngine:
             entity_id, domain, dc, old_state_val, new_state, cur_dt
         )
 
-        # In Full Mode, queue notable transitions into the 90s Event Batching Window
-        if str(self._config.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE) == MODE_FULL:
+        mode = str(self._config.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
+        if mode == MODE_FULL:
             self.llm.queue_notable_event(
                 {
                     "entity_id": entity_id,
@@ -280,9 +380,197 @@ class HomeChronicleEngine:
                 },
                 now=cur_dt,
             )
+        else:
+            self._maybe_emit_local_appliance_quip(
+                entity_id=entity_id,
+                alias=alias,
+                new_state=new_state,
+                cur_dt=cur_dt,
+            )
 
         self.store.schedule_debounced_save()
         self.store.notify_subscribers()
+
+    def _maybe_emit_local_appliance_quip(
+        self,
+        *,
+        entity_id: str,
+        alias: str,
+        new_state: State,
+        cur_dt: datetime,
+    ) -> None:
+        """Emit a cooldown-guarded local Jinja2 appliance quip so Local Mode feels alive."""
+        persona = str(self._config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
+        if persona == PERSONA_OFF:
+            return
+        auto_cast = bool(
+            self._config.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
+        )
+        manual_cast = (
+            list(self._config.get(CONF_CAST_MEMBERS))
+            if isinstance(self._config.get(CONF_CAST_MEMBERS), list)
+            else []
+        )
+        if not auto_cast and not manual_cast:
+            return
+
+        cooldowns: dict[str, float] = self.store.data["budget"].setdefault(
+            "local_quip_cooldowns", {}
+        )
+        cur_ts = cur_dt.timestamp()
+        last_ts = float(cooldowns.get(entity_id) or 0.0)
+        if last_ts > 0 and (cur_ts - last_ts) < LOCAL_QUIP_COOLDOWN_SEC:
+            return
+
+        tracked = self._tracked_map()
+        cast_list = resolve_effective_cast_members(
+            tracked, manual_cast, auto_cast=auto_cast
+        )
+        member = next(
+            (m for m in cast_list if str(m.get("entity_id")).lower() == entity_id.lower()),
+            None,
+        ) or build_auto_cast_member(entity_id, alias)
+
+        role = str(member.get("role") or "default")
+        tmpl = _LOCAL_QUIP_TEMPLATES.get(role, _LOCAL_QUIP_TEMPLATES["default"])
+        unit = str(new_state.attributes.get("unit_of_measurement") or "").strip()
+        house_name = str(self._config.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME)
+
+        text = tmpl.render(
+            alias=member.get("name") or alias,
+            to_state=str(new_state.state).lower(),
+            unit_suffix=f" {unit}" if unit else "",
+            house_name=house_name,
+        )
+        cooldowns[entity_id] = cur_ts
+        self.store.append_chat_message(
+            sender_type="entity",
+            sender_entity=entity_id,
+            sender_name=f"{member.get('name') or alias} · {role}"
+            if role and role != "default"
+            else str(member.get("name") or alias),
+            avatar=str(member.get("avatar") or "mdi:robot-happy-outline"),
+            accent_color=str(member.get("accent_color") or ""),
+            message=text,
+            trigger_context=entity_id,
+            is_roast=False,
+            ts_iso=cur_dt.isoformat(),
+        )
+
+    async def async_trigger_spark_pulse(
+        self, *, now: datetime | None = None
+    ) -> dict[str, Any]:
+        """Execute an instant Spark Pulse check-in, completing starter quest or logging a live pulse."""
+        cur_dt = now or dt_util.now()
+        today_str = cur_dt.date().isoformat()
+        tracked = self._tracked_map()
+        house_name = str(self._config.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME)
+        persona = str(self._config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
+        narrator_label = PERSONA_LABELS.get(persona, "Home Narrator")
+
+        # 1. Complete `core_first_spark` immediately if still active
+        starter = next(
+            (
+                q
+                for q in self.store.data["quests"]["active"]
+                if isinstance(q, dict)
+                and (
+                    str(q.get("id")) == "core_first_spark"
+                    or bool((q.get("rule") or {}).get("allow_spark_pulse"))
+                )
+            ),
+            None,
+        )
+        if starter is not None:
+            starter["progress"] = {"current": 1, "target": 1}
+            unlocked = await self._async_unlock_quest(
+                starter, cur_dt, trigger_entity="spark_pulse"
+            )
+            return {
+                "outcome": "quest_unlocked",
+                "xp_awarded": int((unlocked or {}).get("xp") or 75),
+                "title": str((unlocked or {}).get("title") or "First Spark Check-In"),
+            }
+
+        # 2. Daily check-in pulse (+15 XP once per day) + live appliance cast status quip
+        xp_awarded = 0
+        if str(self.store.data["house"].get("last_spark_pulse_date") or "") != today_str:
+            self.store.data["house"]["last_spark_pulse_date"] = today_str
+            self.store.add_xp(DAILY_SPARK_PULSE_BONUS_XP)
+            xp_awarded = DAILY_SPARK_PULSE_BONUS_XP
+
+        manual_cast = (
+            list(self._config.get(CONF_CAST_MEMBERS))
+            if isinstance(self._config.get(CONF_CAST_MEMBERS), list)
+            else []
+        )
+        auto_cast = bool(
+            self._config.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
+        )
+        cast_list = resolve_effective_cast_members(
+            tracked, manual_cast, auto_cast=auto_cast
+        )
+
+        bonus_note = f" (+{xp_awarded} XP daily pulse)" if xp_awarded > 0 else ""
+        if cast_list:
+            idx = int(self.store.data.get("revision") or 0) % len(cast_list)
+            featured = cast_list[idx]
+            f_ent = str(featured.get("entity_id") or "")
+            f_st = self.hass.states.get(f_ent)
+            st_val = str(f_st.state) if f_st is not None else "ready"
+            role = str(featured.get("role") or "House Sprite")
+            msg_text = (
+                f"Spark Pulse check-in! {featured.get('name')} stands '{st_val}' across "
+                f"{len(tracked)} watched device(s) in {house_name}{bonus_note}."
+            )
+            if persona != PERSONA_OFF:
+                self.store.append_chat_message(
+                    sender_type="entity",
+                    sender_entity=f_ent,
+                    sender_name=f"{featured.get('name')} · {role}",
+                    avatar=str(featured.get("avatar") or "mdi:auto-fix"),
+                    accent_color=str(featured.get("accent_color") or ""),
+                    message=msg_text,
+                    trigger_context="spark_pulse",
+                    is_roast=False,
+                    ts_iso=cur_dt.isoformat(),
+                )
+        else:
+            msg_text = (
+                f"Spark Pulse recorded for {house_name}{bonus_note}! Open AI & Household Setup "
+                "to pick rooms and appliances for tailored quests."
+            )
+            if persona != PERSONA_OFF:
+                self.store.append_chat_message(
+                    sender_type="chronicle",
+                    sender_name=narrator_label,
+                    avatar="mdi:auto-fix",
+                    message=msg_text,
+                    trigger_context="spark_pulse",
+                    is_roast=False,
+                    ts_iso=cur_dt.isoformat(),
+                )
+
+        self.store.bump_revision()
+        await self.store.async_save_now()
+        self.store.notify_subscribers()
+        return {
+            "outcome": "pulse_logged",
+            "xp_awarded": xp_awarded,
+            "tracked_count": len(tracked),
+        }
+
+    async def async_shuffle_local_quests(
+        self, *, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """Rotate in fresh device-matched Spark Quests in Local Mode (or as LLM fallback)."""
+        cur_dt = now or dt_util.now()
+        shuffled = self.store.shuffle_core_quests(self._tracked_map())
+        await self.async_recover_inflight_durations(now=cur_dt)
+        await self._async_evaluate_streak_quests(cur_dt)
+        await self.store.async_save_now()
+        self.store.notify_subscribers()
+        return shuffled
 
     def _update_daily_aggregates(
         self,
@@ -344,6 +632,7 @@ class HomeChronicleEngine:
         cur_dt: datetime,
     ) -> None:
         """Update deterministic `avoidance` and `habit` streak state machines."""
+        del domain, dc
         streaks = self.store.data["streaks"]
         val_lower = str(new_state.state).lower()
         now_iso = cur_dt.isoformat()
@@ -353,10 +642,7 @@ class HomeChronicleEngine:
             s_entry = streaks.get(sid)
             if not isinstance(s_entry, dict):
                 continue
-            if domain not in spec.get("domains", []):
-                continue
-            allowed_dcs = spec.get("device_classes")
-            if allowed_dcs and dc and dc not in allowed_dcs:
+            if not streak_matches_entity(spec, entity_id, new_state):
                 continue
 
             if spec["type"] == "avoidance":
@@ -374,6 +660,8 @@ class HomeChronicleEngine:
                                 _alias: str = alias,
                             ) -> None:
                                 self._avoidance_timers.pop(_key, None)
+                                if self._stopped:
+                                    return
                                 self.mark_avoidance_violated(
                                     _sid,
                                     reason=f"{_alias} stayed open past threshold",
@@ -393,7 +681,12 @@ class HomeChronicleEngine:
                     and old_state_val is not None
                     and old_state_val != str(new_state.state)
                 ):
-                    self._daily_climate_changes += 1
+                    self._daily_climate_changes = int(
+                        (self.store.data.get("daily_aggregates") or {}).get(
+                            "climate_changes"
+                        )
+                        or 0
+                    )
                     if self._daily_climate_changes > int(max_changes):
                         self.mark_avoidance_violated(
                             sid,
@@ -474,19 +767,18 @@ class HomeChronicleEngine:
             offline_hours is not None and offline_hours > STREAK_FREEZE_HOURS
         ) or days_elapsed > 2
         if is_freeze:
-            # Downtime > 48 hours: freeze streaks without resetting
             for s_entry in self.store.data["streaks"].values():
                 if isinstance(s_entry, dict):
                     s_entry["violated_today"] = False
                     s_entry["completed_today"] = False
                     s_entry["last_updated"] = now_iso
+            self.store.reset_daily_aggregates()
             self.store.data["house"]["last_midnight_rollover"] = today_str
             self.store.bump_revision()
             await self.store.async_save_now()
             self.store.notify_subscribers()
             return "frozen"
 
-        # Single catch-up rollover (1 missed midnight / normal midnight boundary)
         for s_entry in self.store.data["streaks"].values():
             if not isinstance(s_entry, dict):
                 continue
@@ -509,7 +801,8 @@ class HomeChronicleEngine:
                 s_entry["completed_today"] = False
                 s_entry["last_updated"] = now_iso
 
-        self.store.record_almanac_snapshot(cur_dt)
+        # Archive the completed day's aggregates under `last_date` (never tomorrow's MM-DD)
+        self.store.record_almanac_snapshot(last_date)
         await self.store.async_save_almanac()
 
         self.store.data["house"]["last_midnight_rollover"] = today_str
@@ -576,9 +869,7 @@ class HomeChronicleEngine:
                 st = self.hass.states.get(ent_id)
                 if st is None:
                     continue
-                if not self._rule_matches_entity(
-                    rule, ent_id, ent_id.split(".", 1)[0].lower(), _state_device_class(st)
-                ):
+                if not rule_matches_entity(rule, ent_id, st):
                     continue
                 if str(st.state).strip().lower() != target_state:
                     continue
@@ -609,6 +900,8 @@ class HomeChronicleEngine:
         @callback
         def _on_duration_met(_at: datetime) -> None:
             self._duration_timers.pop(key, None)
+            if self._stopped:
+                return
             st = self.hass.states.get(entity_id)
             if st is None or str(st.state).strip().lower() != target_state:
                 return
@@ -621,7 +914,7 @@ class HomeChronicleEngine:
                 None,
             )
             if quest is not None:
-                self.hass.async_create_task(
+                self._spawn_task(
                     self._async_unlock_quest(quest, dt_util.now(), trigger_entity=entity_id)
                 )
 
@@ -633,37 +926,17 @@ class HomeChronicleEngine:
         self,
         rule: dict[str, Any],
         entity_id: str,
-        domain: str,
-        dc: str,
+        state: State | None = None,
         *,
         prefix: str = "",
     ) -> bool:
-        """Check whether `entity_id` / `domain` / `device_class` matches a quest rule selector."""
-        ent_key = f"{prefix}entity_id" if not prefix else f"{prefix}entity"
-        explicit_ent = rule.get(ent_key) or (rule.get("entity_id") if not prefix else None)
-        if isinstance(explicit_ent, str) and explicit_ent.strip():
-            return entity_id.lower() == explicit_ent.strip().lower()
-
-        dom_key = f"{prefix}domain"
-        doms_key = f"{prefix}domains"
-        if isinstance(rule.get(dom_key), str) and rule[dom_key].strip():
-            if domain != rule[dom_key].strip().lower():
-                return False
-        elif isinstance(rule.get(doms_key), list) and rule[doms_key]:
-            if domain not in [str(d).lower() for d in rule[doms_key]]:
-                return False
-
-        dc_key = f"{prefix}device_classes"
-        single_dc_key = f"{prefix}device_class"
-        if isinstance(rule.get(single_dc_key), str) and rule[single_dc_key].strip():
-            if dc != rule[single_dc_key].strip().lower():
-                return False
-        elif isinstance(rule.get(dc_key), list) and rule[dc_key]:
-            allowed = {str(x).lower() for x in rule[dc_key]}
-            if dc not in allowed:
-                return False
-
-        return True
+        """Delegate to shared `rule_matches_entity` selector helper."""
+        return rule_matches_entity(
+            rule,
+            entity_id,
+            state if state is not None else self.hass.states.get(entity_id),
+            prefix=prefix,
+        )
 
     async def _async_evaluate_active_quests_on_event(
         self,
@@ -675,6 +948,7 @@ class HomeChronicleEngine:
         cur_dt: datetime,
     ) -> None:
         """Evaluate all 5 deterministic quest primitives against an incoming transition."""
+        del domain, dc, old_state_val
         new_val_lower = str(new_state.state).strip().lower()
         cur_ts = cur_dt.timestamp()
         tracked = self._tracked_map()
@@ -687,7 +961,7 @@ class HomeChronicleEngine:
             primitive = str(rule.get("primitive") or "")
 
             if primitive == PRIMITIVE_COUNT_IN_WINDOW:
-                if not self._rule_matches_entity(rule, entity_id, domain, dc):
+                if not rule_matches_entity(rule, entity_id, new_state):
                     continue
                 to_states = rule.get("to_states")
                 if isinstance(to_states, list) and to_states:
@@ -712,7 +986,7 @@ class HomeChronicleEngine:
                     await self._async_unlock_quest(quest, cur_dt, trigger_entity=entity_id)
 
             elif primitive == PRIMITIVE_DURATION_EXCEEDED:
-                if not self._rule_matches_entity(rule, entity_id, domain, dc):
+                if not rule_matches_entity(rule, entity_id, new_state):
                     continue
                 target_state = str(rule.get("target_state") or "on").strip().lower()
                 duration_sec = max(1.0, float(rule.get("duration_sec") or 60.0))
@@ -742,7 +1016,7 @@ class HomeChronicleEngine:
                     quest["progress"] = {"current": 0, "target": int(duration_sec)}
 
             elif primitive == PRIMITIVE_TIME_WINDOW_EVENT:
-                if not self._rule_matches_entity(rule, entity_id, domain, dc):
+                if not rule_matches_entity(rule, entity_id, new_state):
                     continue
                 to_states = rule.get("to_states")
                 if isinstance(to_states, list) and to_states:
@@ -754,8 +1028,8 @@ class HomeChronicleEngine:
                     await self._async_unlock_quest(quest, cur_dt, trigger_entity=entity_id)
 
             elif primitive == PRIMITIVE_STATE_CORRELATION:
-                if not self._rule_matches_entity(
-                    rule, entity_id, domain, dc, prefix="primary_"
+                if not rule_matches_entity(
+                    rule, entity_id, new_state, prefix="primary_"
                 ):
                     continue
                 primary_state = rule.get("primary_state")
@@ -781,10 +1055,8 @@ class HomeChronicleEngine:
                     cand_st = self.hass.states.get(cand_id)
                     if cand_st is None:
                         continue
-                    cand_dom = cand_id.split(".", 1)[0].lower()
-                    cand_dc = _state_device_class(cand_st)
-                    if not self._rule_matches_entity(
-                        rule, cand_id, cand_dom, cand_dc, prefix="secondary_"
+                    if not rule_matches_entity(
+                        rule, cand_id, cand_st, prefix="secondary_"
                     ):
                         continue
                     if str(cand_st.state).strip().lower() != sec_target:
@@ -836,6 +1108,8 @@ class HomeChronicleEngine:
         trigger_entity: str | None = None,
     ) -> dict[str, Any] | None:
         """Award XP, render Path A Jinja2 (or Path B LLM) lore, save state, and gate notifications."""
+        if self._stopped:
+            return None
         qid = str(quest.get("id") or "")
         active = self.store.data["quests"]["active"]
         if not any(str(q.get("id")) == qid for q in active):
@@ -844,7 +1118,6 @@ class HomeChronicleEngine:
         self.store.data["quests"]["active"] = [
             q for q in active if str(q.get("id")) != qid
         ]
-        # Cancel any lingering duration timers for this quest
         for t_key in [k for k in self._duration_timers if k.startswith(f"{qid}:")]:
             unsub = self._duration_timers.pop(t_key, None)
             if unsub is not None:
@@ -856,7 +1129,6 @@ class HomeChronicleEngine:
         persona = str(self._config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
         narrator_label = PERSONA_LABELS.get(persona, "Home Narrator")
 
-        # Path A deterministic Jinja2 flavor (always computed as zero-API baseline & fallback)
         flavor_text = _LOCAL_UNLOCK_TEMPLATE.render(
             narrator=narrator_label,
             quest_title=quest.get("title") or qid,
@@ -867,7 +1139,6 @@ class HomeChronicleEngine:
             house_title=house_title,
         )
 
-        # Path B optional LLM flavor enrichment (strictly Full Mode + priority reserve)
         llm_flavor = await self.llm.async_generate_flavor_or_none(
             context_summary=(
                 f"Achievement unlocked: {quest.get('title')} ({quest.get('flavor')}), "
@@ -875,19 +1146,24 @@ class HomeChronicleEngine:
             ),
             now=cur_dt,
         )
+        if self._stopped:
+            return None
         if llm_flavor:
             flavor_text = llm_flavor
 
         unlocked_entry = {
             "id": qid,
             "title": str(quest.get("title") or qid),
-            "description": str(quest.get("flavor") or ""),
+            "description": str(quest.get("how_to_complete") or quest.get("flavor") or ""),
             "rarity": str(quest.get("rarity") or "common"),
             "xp": xp,
             "unlocked_at": cur_dt.isoformat(),
             "flavor_text": flavor_text,
         }
         self.store.data["quests"]["unlocked"].append(unlocked_entry)
+
+        # Backfill a completable core quest if the active board runs low
+        self.store.sync_active_core_quests_for_tracked(self._tracked_map())
 
         agg = self.store.data.setdefault("daily_aggregates", {})
         agg["achievements_unlocked"] = int(agg.get("achievements_unlocked") or 0) + 1
@@ -906,12 +1182,14 @@ class HomeChronicleEngine:
 
         self.store.bump_revision()
         await self.store.async_save_now()
+        if self._stopped:
+            return unlocked_entry
         self._emit_lore_event(EVENT_TYPE_ACHIEVEMENT_UNLOCKED, unlocked_entry)
 
         notifications_on = bool(
             self.store.data["global_settings"].get("notifications_enabled", True)
         )
-        is_rare = unlocked_entry["rarity"] in {"rare", "epic", "legendary", "uncommon"} or True
+        is_rare = unlocked_entry["rarity"] in {"rare", "epic", "legendary", "uncommon"}
         await self.gatekeeper.async_maybe_notify(
             self._config,
             notifications_enabled=notifications_on,

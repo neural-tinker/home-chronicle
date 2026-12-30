@@ -188,11 +188,26 @@ async def ws_chat_dismiss(
             "HomeChronicle integration is not loaded.",
         )
         return
-    state, meta = await manager.async_mutate(
-        user=connection.user,
-        action="dismiss_chat_message",
-        payload={"message_id": msg["message_id"]},
-    )
+    try:
+        state, meta = await manager.async_mutate(
+            user=connection.user,
+            action="dismiss_chat_message",
+            payload={"message_id": msg["message_id"]},
+        )
+    except Unauthorized:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You do not have permission for this action.",
+        )
+        return
+    except ValueError as err:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            str(err),
+        )
+        return
     connection.send_result(msg["id"], {"state": state, "meta": meta})
 
 

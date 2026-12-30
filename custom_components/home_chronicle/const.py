@@ -1,11 +1,11 @@
-"""Constants, defaults, discovery rules, and core domain quests for HomeChronicle."""
+"""Constants, defaults, discovery rules, auto-cast archetypes, and Spark Quests for HomeChronicle."""
 
 from __future__ import annotations
 
 from typing import Any, Final
 
 DOMAIN: Final = "home_chronicle"
-VERSION: Final = "1.0.0"
+VERSION: Final = "1.0.1"
 CARD_SLUG: Final = "home-chronicle"
 CARD_TITLE: Final = "HomeChronicle"
 
@@ -26,7 +26,7 @@ MODE_LITE: Final = "lite"
 MODE_FULL: Final = "full"
 OPERATING_MODES: Final[tuple[str, ...]] = (MODE_LITE, MODE_FULL)
 
-# Narrator personas (Path A ships strictly with `home_narrator`)
+# Narrator personas (Path A ships with `home_narrator` + local appliance quips)
 PERSONA_OFF: Final = "off"
 PERSONA_HOME_NARRATOR: Final = "home_narrator"
 PERSONA_VICTORIAN_BUTLER: Final = "victorian_butler"
@@ -100,6 +100,7 @@ CONF_NOTIFY_TARGET: Final = "notify_target"
 CONF_TRACKED_ENTITIES: Final = "tracked_entities"
 CONF_PERSON_PRIVACY: Final = "person_privacy"
 CONF_CAST_MEMBERS: Final = "cast_members"
+CONF_AUTO_CAST_APPLIANCES: Final = "auto_cast_appliances"
 CONF_CHRONICLE_CHIME_IN: Final = "chronicle_chime_in"
 CONF_DAILY_LLM_CAP: Final = "daily_llm_cap"
 CONF_GLOBAL_BANTER_COOLDOWN_MIN: Final = "global_banter_cooldown_min"
@@ -117,6 +118,7 @@ MAX_CUSTOM_PERSONA_CHARS: Final = 350
 DEFAULT_QUIET_HOURS_START: Final = "22:00"
 DEFAULT_QUIET_HOURS_END: Final = "07:30"
 DEFAULT_CHRONICLE_CHIME_IN: Final = True
+DEFAULT_AUTO_CAST_APPLIANCES: Final = True
 
 DEFAULT_DAILY_LLM_CAP: Final = 20
 MIN_DAILY_LLM_CAP: Final = 5
@@ -141,6 +143,8 @@ MAX_LLM_TIMEOUT_SEC: Final = 30
 
 MAX_CAST_MEMBERS: Final = 10
 DEFAULT_CAST_MEMBERS_CAP: Final = 6
+LOCAL_QUIP_COOLDOWN_SEC: Final = 900.0  # 15-minute cooldown per entity for local quips
+DAILY_SPARK_PULSE_BONUS_XP: Final = 15
 
 # Engine & Storage limits
 FLAP_DEBOUNCE_SEC: Final = 5.0
@@ -149,6 +153,7 @@ STREAK_FREEZE_HOURS: Final = 48.0
 GROUP_CHAT_RING_CAP: Final = 50
 GROUP_CHAT_MAX_MSG_CHARS: Final = 160
 MAX_ACTIVE_LLM_QUESTS: Final = 5
+MAX_ACTIVE_CORE_QUESTS: Final = 5
 QUEST_XP_MIN: Final = 50
 QUEST_XP_MAX: Final = 500
 
@@ -205,6 +210,7 @@ SERVICE_DISMISS_QUEST: Final = "dismiss_quest"
 SERVICE_REROLL_QUESTS: Final = "reroll_quests"
 SERVICE_DISMISS_CHAT_MESSAGE: Final = "dismiss_chat_message"
 SERVICE_TRIGGER_WEEKLY_RECAP: Final = "trigger_weekly_recap"
+SERVICE_SPARK_PULSE: Final = "spark_pulse"
 
 # Quest Rule Primitives
 PRIMITIVE_COUNT_IN_WINDOW: Final = "count_in_window"
@@ -242,12 +248,107 @@ DEFAULT_GLOBAL_SETTINGS: Final[dict[str, Any]] = {
     "notifications_enabled": True,
 }
 
+# Playful auto-cast appliance archetypes (zero JSON required)
+AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
+    {
+        "id": "frost_keeper",
+        "keywords": ("fridge", "refrigerator", "freezer"),
+        "domains": ("binary_sensor", "sensor", "switch"),
+        "role": "Frost Keeper",
+        "persona": "Crisp, snack-observant guardian of chilled provisions",
+        "avatar": "mdi:fridge-outline",
+        "accent_color": "#0288d1",
+    },
+    {
+        "id": "brew_alchemist",
+        "keywords": ("coffee", "espresso", "kettle", "tea"),
+        "domains": ("sensor", "switch", "binary_sensor"),
+        "role": "Brew Alchemist",
+        "persona": "Energetic morning barista cheering every warm cup",
+        "avatar": "mdi:coffee-maker-outline",
+        "accent_color": "#8d6e63",
+    },
+    {
+        "id": "suds_captain",
+        "keywords": ("washer", "dryer", "laundry", "dish"),
+        "domains": ("sensor", "switch", "binary_sensor"),
+        "role": "Suds Captain",
+        "persona": "Diligent spin-cycle quartermaster proud of clean loads",
+        "avatar": "mdi:washing-machine",
+        "accent_color": "#00897b",
+    },
+    {
+        "id": "keymaster",
+        "keywords": (),
+        "domains": ("lock",),
+        "role": "Keymaster",
+        "persona": "Steadfast sentinel of bolts, latches, and safe nights",
+        "avatar": "mdi:shield-lock-outline",
+        "accent_color": "#43a047",
+    },
+    {
+        "id": "hearth_keeper",
+        "keywords": (),
+        "domains": ("climate",),
+        "role": "Hearth Keeper",
+        "persona": "Cozy temperature perfectionist guarding household comfort",
+        "avatar": "mdi:thermostat",
+        "accent_color": "#fb8c00",
+    },
+    {
+        "id": "threshold_warden",
+        "keywords": ("door", "garage", "gate", "window", "patio", "entry"),
+        "domains": ("cover", "binary_sensor"),
+        "role": "Threshold Warden",
+        "persona": "Observant gatekeeper greeting arrivals and breezes",
+        "avatar": "mdi:door-open",
+        "accent_color": "#5e35b1",
+    },
+    {
+        "id": "stage_director",
+        "keywords": (),
+        "domains": ("media_player",),
+        "role": "Stage Director",
+        "persona": "Dramatic lounge announcer for soundtracks and movie nights",
+        "avatar": "mdi:television-classic",
+        "accent_color": "#e53935",
+    },
+    {
+        "id": "lumen_sprite",
+        "keywords": (),
+        "domains": ("light", "switch"),
+        "role": "Lumen Sprite",
+        "persona": "Bright-spirited spark setting the mood room by room",
+        "avatar": "mdi:lightbulb-on-outline",
+        "accent_color": "#f9a825",
+    },
+    {
+        "id": "watt_watcher",
+        "keywords": (),
+        "domains": ("sensor",),
+        "role": "Watt Watcher",
+        "persona": "Curious energy scout tracking household hum and draw",
+        "avatar": "mdi:flash-outline",
+        "accent_color": "#039be5",
+    },
+    {
+        "id": "sky_watcher",
+        "keywords": (),
+        "domains": ("weather",),
+        "role": "Sky Watcher",
+        "persona": "Rooftop lookout reporting sun, rain, and shifting winds",
+        "avatar": "mdi:weather-partly-cloudy",
+        "accent_color": "#1e88e5",
+    },
+)
+
 # Domain / device_class-only deterministic streaks (zero hardcoded entity IDs)
 CORE_STREAK_DEFINITIONS: Final[tuple[dict[str, Any], ...]] = (
     {
         "id": "secure_threshold",
         "title": "Sealed Thresholds",
         "description": "No exterior door or garage left open longer than 15 minutes.",
+        "how_to_complete": "Keep tracked doors & garage closed (never open > 15 min) until midnight.",
         "type": "avoidance",
         "violation_max_open_sec": 900,
         "domains": ["cover", "binary_sensor"],
@@ -257,6 +358,7 @@ CORE_STREAK_DEFINITIONS: Final[tuple[dict[str, Any], ...]] = (
         "id": "steady_hearth",
         "title": "Steady Hearth",
         "description": "Avoid more than 6 manual thermostat mode/setpoint flips in one day.",
+        "how_to_complete": "Keep manual thermostat mode flips to 6 or fewer before midnight.",
         "type": "avoidance",
         "max_daily_changes": 6,
         "domains": ["climate"],
@@ -265,6 +367,7 @@ CORE_STREAK_DEFINITIONS: Final[tuple[dict[str, Any], ...]] = (
         "id": "night_watch_lockup",
         "title": "Night Watch Lockup",
         "description": "Lock up or close an exterior portal during evening watch (19:00-23:59).",
+        "how_to_complete": "Lock or close a tracked lock, door, or garage between 19:00 and 23:59.",
         "type": "habit",
         "domains": ["lock", "cover", "binary_sensor"],
         "target_states": ["locked", "closed", "off"],
@@ -275,36 +378,90 @@ CORE_STREAK_DEFINITIONS: Final[tuple[dict[str, Any], ...]] = (
         "id": "morning_ritual",
         "title": "Morning Spark",
         "description": "Trigger morning household activity or appliance power between 05:30 and 10:30.",
+        "how_to_complete": "Trigger any tracked door, light, climate, media, or sensor between 05:30 and 10:30.",
         "type": "habit",
-        "domains": ["sensor", "binary_sensor", "climate", "media_player"],
+        "domains": ["sensor", "binary_sensor", "climate", "media_player", "light", "switch", "cover", "lock"],
         "window_start": "05:30",
         "window_end": "10:30",
     },
 )
 
-# Domain / device_class-bound Path A core quests (zero hardcoded entity IDs)
+# Expanded 10-quest Path A Spark Quest pool (device-matched + universal starter quests)
 CORE_DOMAIN_QUESTS: Final[tuple[dict[str, Any], ...]] = (
+    {
+        "id": "core_first_spark",
+        "source": "core",
+        "title": "First Spark Check-In",
+        "flavor": "Wake up the household ledger with a quick live check-in or device action.",
+        "how_to_complete": "Tap the Spark Pulse button in the toolbar, or trigger any tracked home device once.",
+        "xp": 75,
+        "rarity": "common",
+        "rule": {
+            "primitive": PRIMITIVE_COUNT_IN_WINDOW,
+            "domains": [
+                "binary_sensor",
+                "climate",
+                "cover",
+                "fan",
+                "light",
+                "lock",
+                "media_player",
+                "sensor",
+                "switch",
+                "vacuum",
+                "weather",
+            ],
+            "count": 1,
+            "window_sec": 86400,
+            "allow_spark_pulse": True,
+        },
+    },
     {
         "id": "core_portal_patrol",
         "source": "core",
         "title": "Portal Patrol",
-        "flavor": "Open or close household doors, windows, or gates 3 times within an hour.",
+        "flavor": "Footsteps and fresh air keep the manor lively.",
+        "how_to_complete": "Open or close tracked doors, windows, or garage covers 3 times within 60 minutes.",
         "xp": 100,
         "rarity": "common",
         "rule": {
             "primitive": PRIMITIVE_COUNT_IN_WINDOW,
-            "domain": "binary_sensor",
-            "device_classes": ["door", "window", "occupancy"],
-            "to_states": ["on", "off"],
+            "domains": ["binary_sensor", "cover"],
+            "device_classes": ["door", "window", "occupancy", "garage", "gate"],
+            "to_states": ["on", "off", "open", "closed"],
             "count": 3,
             "window_sec": 3600,
+        },
+    },
+    {
+        "id": "core_dawn_chronicle",
+        "source": "core",
+        "title": "Dawn Awakens",
+        "flavor": "Greet the day with the first morning stirrings across the house.",
+        "how_to_complete": "Trigger any tracked doorway, light, lock, thermostat, or sensor between 05:30 and 10:30.",
+        "xp": 120,
+        "rarity": "common",
+        "rule": {
+            "primitive": PRIMITIVE_TIME_WINDOW_EVENT,
+            "domains": [
+                "binary_sensor",
+                "cover",
+                "climate",
+                "lock",
+                "sensor",
+                "light",
+                "switch",
+            ],
+            "start_time": "05:30",
+            "end_time": "10:30",
         },
     },
     {
         "id": "core_fortress_sealed",
         "source": "core",
         "title": "Bastion Under Lock",
-        "flavor": "Keep a smart lock secured continuously for 60 minutes.",
+        "flavor": "A peaceful keep begins with a steadfast bolt.",
+        "how_to_complete": "Keep any tracked smart lock in the 'locked' state continuously for 60 minutes.",
         "xp": 150,
         "rarity": "uncommon",
         "rule": {
@@ -315,24 +472,11 @@ CORE_DOMAIN_QUESTS: Final[tuple[dict[str, Any], ...]] = (
         },
     },
     {
-        "id": "core_dawn_chronicle",
-        "source": "core",
-        "title": "Dawn Awakens",
-        "flavor": "Record a household doorway, climate, or power change during early morning hours.",
-        "xp": 120,
-        "rarity": "common",
-        "rule": {
-            "primitive": PRIMITIVE_TIME_WINDOW_EVENT,
-            "domains": ["binary_sensor", "cover", "climate", "lock", "sensor"],
-            "start_time": "05:30",
-            "end_time": "10:30",
-        },
-    },
-    {
         "id": "core_climate_harmony",
         "source": "core",
         "title": "Draft Discipline",
-        "flavor": "Adjust or run climate comfort while exterior doors or windows stand closed.",
+        "flavor": "Cozy air stays inside when the thresholds stand sealed.",
+        "how_to_complete": "Run or adjust a tracked thermostat while a tracked door or window is closed ('off').",
         "xp": 175,
         "rarity": "rare",
         "rule": {
@@ -345,10 +489,92 @@ CORE_DOMAIN_QUESTS: Final[tuple[dict[str, Any], ...]] = (
         },
     },
     {
+        "id": "core_lumen_choreography",
+        "source": "core",
+        "title": "Lumen Choreography",
+        "flavor": "Set the scene from room to room with crisp lighting transitions.",
+        "how_to_complete": "Turn tracked lights or switches on or off 4 times within 60 minutes.",
+        "xp": 110,
+        "rarity": "common",
+        "rule": {
+            "primitive": PRIMITIVE_COUNT_IN_WINDOW,
+            "domains": ["light", "switch"],
+            "to_states": ["on", "off"],
+            "count": 4,
+            "window_sec": 3600,
+        },
+    },
+    {
+        "id": "core_appliance_symphony",
+        "source": "core",
+        "title": "Appliance Symphony",
+        "flavor": "Brews, spin cycles, and humming watts power the daily routine.",
+        "how_to_complete": "Record 2 power or energy state updates on tracked appliance sensors within 2 hours.",
+        "xp": 140,
+        "rarity": "uncommon",
+        "rule": {
+            "primitive": PRIMITIVE_COUNT_IN_WINDOW,
+            "domain": "sensor",
+            "device_classes": ["power", "energy"],
+            "count": 2,
+            "window_sec": 7200,
+        },
+    },
+    {
+        "id": "core_twilight_curtain",
+        "source": "core",
+        "title": "Twilight Wind-Down",
+        "flavor": "Ease the house into evening calm as dusk settles.",
+        "how_to_complete": "Close a door/cover, lock up, or turn off a light/switch/media player between 19:00 and 23:59.",
+        "xp": 135,
+        "rarity": "uncommon",
+        "rule": {
+            "primitive": PRIMITIVE_TIME_WINDOW_EVENT,
+            "domains": [
+                "lock",
+                "cover",
+                "binary_sensor",
+                "light",
+                "switch",
+                "media_player",
+            ],
+            "to_states": ["locked", "closed", "off", "idle", "standby", "paused"],
+            "start_time": "19:00",
+            "end_time": "23:59",
+        },
+    },
+    {
+        "id": "core_hearth_rhythm",
+        "source": "core",
+        "title": "Busy Hearth Pulse",
+        "flavor": "Every room contributes a beat to the household chronicle.",
+        "how_to_complete": "Trigger 5 state changes across any tracked home devices within 2 hours.",
+        "xp": 160,
+        "rarity": "rare",
+        "rule": {
+            "primitive": PRIMITIVE_COUNT_IN_WINDOW,
+            "domains": [
+                "binary_sensor",
+                "climate",
+                "cover",
+                "fan",
+                "light",
+                "lock",
+                "media_player",
+                "sensor",
+                "switch",
+                "vacuum",
+            ],
+            "count": 5,
+            "window_sec": 7200,
+        },
+    },
+    {
         "id": "core_keeper_of_keys",
         "source": "core",
         "title": "Three-Night Watch",
-        "flavor": "Maintain any household habit or avoidance streak for 3 consecutive days.",
+        "flavor": "Steady daily habits turn a house into a stronghold.",
+        "how_to_complete": "Reach 3 consecutive days on any household Habit or Guard streak (updates at midnight).",
         "xp": 250,
         "rarity": "epic",
         "rule": {
@@ -389,6 +615,7 @@ DEFAULT_STATE: Final[dict[str, Any]] = {
             "id": "secure_threshold",
             "title": "Sealed Thresholds",
             "description": "No exterior door or garage left open longer than 15 minutes.",
+            "how_to_complete": "Keep tracked doors & garage closed (never open > 15 min) until midnight.",
             "type": "avoidance",
             "current": 2,
             "best": 5,
@@ -401,6 +628,7 @@ DEFAULT_STATE: Final[dict[str, Any]] = {
             "id": "morning_ritual",
             "title": "Morning Spark",
             "description": "Trigger morning household activity or appliance power between 05:30 and 10:30.",
+            "how_to_complete": "Trigger any tracked door, light, climate, media, or sensor between 05:30 and 10:30.",
             "type": "habit",
             "current": 3,
             "best": 4,
@@ -413,17 +641,35 @@ DEFAULT_STATE: Final[dict[str, Any]] = {
     "quests": {
         "active": [
             {
+                "id": "core_first_spark",
+                "source": "core",
+                "title": "First Spark Check-In",
+                "flavor": "Wake up the household ledger with a quick live check-in or device action.",
+                "how_to_complete": "Tap the Spark Pulse button in the toolbar, or trigger any tracked home device once.",
+                "xp": 75,
+                "rarity": "common",
+                "rule": {
+                    "primitive": PRIMITIVE_COUNT_IN_WINDOW,
+                    "count": 1,
+                    "window_sec": 86400,
+                    "allow_spark_pulse": True,
+                },
+                "progress": {"current": 0, "target": 1},
+                "expires_at": None,
+            },
+            {
                 "id": "core_portal_patrol",
                 "source": "core",
                 "title": "Portal Patrol",
-                "flavor": "Open or close household doors, windows, or gates 3 times within an hour.",
+                "flavor": "Footsteps and fresh air keep the manor lively.",
+                "how_to_complete": "Open or close tracked doors, windows, or garage covers 3 times within 60 minutes.",
                 "xp": 100,
                 "rarity": "common",
                 "rule": {
                     "primitive": PRIMITIVE_COUNT_IN_WINDOW,
-                    "domain": "binary_sensor",
-                    "device_classes": ["door", "window", "occupancy"],
-                    "to_states": ["on", "off"],
+                    "domains": ["binary_sensor", "cover"],
+                    "device_classes": ["door", "window", "occupancy", "garage", "gate"],
+                    "to_states": ["on", "off", "open", "closed"],
                     "count": 3,
                     "window_sec": 3600,
                 },
@@ -434,7 +680,8 @@ DEFAULT_STATE: Final[dict[str, Any]] = {
                 "id": "core_keeper_of_keys",
                 "source": "core",
                 "title": "Three-Night Watch",
-                "flavor": "Maintain any household habit or avoidance streak for 3 consecutive days.",
+                "flavor": "Steady daily habits turn a house into a stronghold.",
+                "how_to_complete": "Reach 3 consecutive days on any household Habit or Guard streak (updates at midnight).",
                 "xp": 250,
                 "rarity": "epic",
                 "rule": {
@@ -467,7 +714,7 @@ DEFAULT_STATE: Final[dict[str, Any]] = {
             "sender_name": "Home Narrator",
             "avatar": "mdi:book-open-page-variant-outline",
             "accent_color": "",
-            "message": "The ledger lies open. Passive household chronicles and streaks are now recording.",
+            "message": "The ledger lies open! Tap Spark Pulse for +75 XP or tap any quest to see how to complete it.",
             "trigger_context": "startup",
             "is_roast": False,
             "dismissed": False,

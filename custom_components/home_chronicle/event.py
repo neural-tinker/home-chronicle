@@ -11,6 +11,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, LORE_EVENT_TYPES
 from .engine import HomeChronicleEngine
+from .sensor import build_chronicle_device_info
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -19,23 +22,30 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up `event.home_chronicle_lore_triggered`."""
-    engine: HomeChronicleEngine = hass.data[DOMAIN]["engine"]
-    async_add_entities([HomeChronicleLoreEventEntity(engine)])
+    runtime = getattr(entry, "runtime_data", None)
+    engine: HomeChronicleEngine = (
+        runtime.engine if runtime is not None else hass.data[DOMAIN]["engine"]
+    )
+    async_add_entities([HomeChronicleLoreEventEntity(engine, entry)])
 
 
 class HomeChronicleLoreEventEntity(EventEntity):
     """Emit structured `achievement_unlocked`, `anomaly_remark`, and `on_this_day` events."""
 
+    _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_event_types = LORE_EVENT_TYPES
     _attr_icon = "mdi:auto-stories"
 
-    def __init__(self, engine: HomeChronicleEngine) -> None:
+    def __init__(
+        self, engine: HomeChronicleEngine, entry: ConfigEntry | None = None
+    ) -> None:
         """Initialize the lore event entity."""
         self._engine = engine
         self._unsub: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{DOMAIN}_lore_triggered"
-        self._attr_name = "HomeChronicle Lore Triggered"
+        self._attr_name = "Lore Triggered"
+        self._attr_device_info = build_chronicle_device_info(entry)
         self.entity_id = f"event.{DOMAIN}_lore_triggered"
 
     async def async_added_to_hass(self) -> None:
