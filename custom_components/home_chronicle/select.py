@@ -1,4 +1,4 @@
-"""Live Narrator Persona selector (`select.home_chronicle_narrator_persona`)."""
+"""Live House Voice selector (`select.home_chronicle_narrator_persona`)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .const import (
     FULL_PERSONAS,
     LITE_PERSONAS,
     MODE_FULL,
-    PERSONA_HOME_NARRATOR,
+    PERSONA_OBSERVANT_HOME,
     PERSONA_OFF,
 )
 from .sensor import build_chronicle_device_info
@@ -39,11 +39,11 @@ async def async_setup_entry(
 
 
 class HomeChroniclePersonaSelect(SelectEntity):
-    """Live switcher between `off`, `home_narrator`, and Full Mode personas."""
+    """Live switcher between `off`, `observant_home`, and Full Mode House Voices."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
-    _attr_icon = "mdi:account-voice"
+    _attr_icon = "mdi:home-sound-outline"
 
     def __init__(
         self,
@@ -51,13 +51,13 @@ class HomeChroniclePersonaSelect(SelectEntity):
         entry: ConfigEntry,
         store: HomeChronicleStoreManager,
     ) -> None:
-        """Initialize the persona selector entity."""
+        """Initialize the House Voice selector entity."""
         self.hass = hass
         self._entry = entry
         self._store = store
         self._unsub: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{DOMAIN}_narrator_persona"
-        self._attr_name = "Narrator Persona"
+        self._attr_name = "House Voice"
         self._attr_device_info = build_chronicle_device_info(entry)
         self.entity_id = f"select.{DOMAIN}_narrator_persona"
 
@@ -77,7 +77,7 @@ class HomeChroniclePersonaSelect(SelectEntity):
 
     @property
     def options(self) -> list[str]:
-        """Return available persona IDs for the active operating mode."""
+        """Return available House Voice IDs for the active operating mode."""
         cfg = merge_entry_config(self._entry)
         mode = str(cfg.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
         personas = FULL_PERSONAS if mode == MODE_FULL else LITE_PERSONAS
@@ -85,14 +85,14 @@ class HomeChroniclePersonaSelect(SelectEntity):
 
     @property
     def current_option(self) -> str:
-        """Return currently selected persona ID."""
+        """Return currently selected House Voice ID."""
         cfg = merge_entry_config(self._entry)
-        cur = str(cfg.get(CONF_NARRATOR_PERSONA) or PERSONA_HOME_NARRATOR)
+        cur = str(cfg.get(CONF_NARRATOR_PERSONA) or PERSONA_OBSERVANT_HOME)
         allowed = self.options
-        return cur if cur in allowed else PERSONA_HOME_NARRATOR
+        return cur if cur in allowed else PERSONA_OBSERVANT_HOME
 
     async def async_select_option(self, option: str) -> None:
-        """Persist live persona switch into ConfigEntry `options`."""
+        """Persist live House Voice switch into ConfigEntry `options`."""
         if option not in self.options:
             return
         new_options = dict(self._entry.options)

@@ -1,4 +1,4 @@
-"""The HomeChronicle Home Assistant Custom Integration."""
+"""The HomeChronicle Home Assistant Custom Integration (Household Appliance Group Chat)."""
 
 from __future__ import annotations
 
@@ -30,36 +30,59 @@ from .config_flow import (
     async_validate_conversation_agent,
     merge_entry_config,
     parse_aliases_text,
+    parse_cast_members_input,
 )
 from .const import (
     CARD_SLUG,
     CONF_AUTO_CAST_APPLIANCES,
+    CONF_BATCH_WINDOW_SEC,
+    CONF_CAST_MEMBERS,
+    CONF_CHRONICLE_CHIME_IN,
     CONF_CONVERSATION_AGENT_ID,
     CONF_CUSTOM_PERSONA_PROMPT,
+    CONF_DAILY_LLM_CAP,
+    CONF_GLOBAL_BANTER_COOLDOWN_MIN,
     CONF_HOUSE_NAME,
     CONF_NARRATOR_PERSONA,
     CONF_OPERATING_MODE,
+    CONF_PER_ENTITY_COOLDOWN_MIN,
     CONF_TRACKED_ENTITIES,
     DEFAULT_AUTO_CAST_APPLIANCES,
+    DEFAULT_BATCH_WINDOW_SEC,
+    DEFAULT_CHRONICLE_CHIME_IN,
+    DEFAULT_DAILY_LLM_CAP,
+    DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
     DEFAULT_HOUSE_NAME,
+    DEFAULT_PER_ENTITY_COOLDOWN_MIN,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
     FULL_PERSONAS,
+    MAX_BATCH_WINDOW_SEC,
+    MAX_CAST_MEMBERS,
     MAX_CUSTOM_PERSONA_CHARS,
+    MAX_DAILY_LLM_CAP,
+    MAX_GLOBAL_BANTER_COOLDOWN_MIN,
+    MAX_PER_ENTITY_COOLDOWN_MIN,
+    MIN_BATCH_WINDOW_SEC,
+    MIN_DAILY_LLM_CAP,
+    MIN_GLOBAL_BANTER_COOLDOWN_MIN,
+    MIN_PER_ENTITY_COOLDOWN_MIN,
     MODE_FULL,
     MODE_LITE,
     OPERATING_MODES,
-    PERSONA_HOME_NARRATOR,
+    PERSONA_OBSERVANT_HOME,
     PERSONA_OFF,
     PLATFORMS,
+    SERVICE_CLEAR_CHAT_HISTORY,
     SERVICE_DISMISS_CHAT_MESSAGE,
-    SERVICE_DISMISS_QUEST,
-    SERVICE_REROLL_QUESTS,
-    SERVICE_SPARK_PULSE,
-    SERVICE_TRIGGER_WEEKLY_RECAP,
+    SERVICE_PROMPT_BANTER,
     STATIC_URL_BASE,
 )
-from .discovery import async_list_selectable_entities
+from .discovery import (
+    async_discover_tracked_entities,
+    async_list_selectable_entities,
+    build_auto_cast_member,
+)
 from .engine import HomeChronicleEngine
 from .llm import HomeChronicleLlmGovernor
 from .notifications import NotificationGatekeeper
@@ -86,29 +109,23 @@ _ROUTES_REGISTERED_KEY = f"{DOMAIN}_routes_registered"
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
-DISMISS_QUEST_UI_DESCRIPTION: dict[str, Any] = {
-    "name": "Dismiss Quest",
-    "description": "Remove an active LLM-generated quest from HomeChronicle.",
+PROMPT_BANTER_UI_DESCRIPTION: dict[str, Any] = {
+    "name": "Prompt Household Banter",
+    "description": "Trigger an immediate household group-chat exchange across active appliances and The House.",
     "fields": {
-        "quest_id": {
-            "name": "Quest ID",
-            "description": "Identifier of the active LLM quest to dismiss.",
-            "required": True,
-            "example": "llm_a1b2c3d4",
+        "topic": {
+            "name": "Optional Topic",
+            "description": "Optional prompt or household situation for the appliances to argue about.",
+            "required": False,
+            "example": "Why is the kitchen so warm right now?",
             "selector": {"text": {}},
         }
     },
 }
 
-REROLL_QUESTS_UI_DESCRIPTION: dict[str, Any] = {
-    "name": "Shuffle or Reroll Quests",
-    "description": "Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode.",
-    "fields": {},
-}
-
 DISMISS_CHAT_MESSAGE_UI_DESCRIPTION: dict[str, Any] = {
     "name": "Dismiss Chat Message",
-    "description": "Mark an Appliance Group Chat message as dismissed.",
+    "description": "Hide a single message from the Household Group Chat feed.",
     "fields": {
         "message_id": {
             "name": "Message ID",
@@ -120,15 +137,9 @@ DISMISS_CHAT_MESSAGE_UI_DESCRIPTION: dict[str, Any] = {
     },
 }
 
-TRIGGER_WEEKLY_RECAP_UI_DESCRIPTION: dict[str, Any] = {
-    "name": "Trigger Weekly Recap",
-    "description": "Generate a structured Household RPG Recap summary.",
-    "fields": {},
-}
-
-SPARK_PULSE_UI_DESCRIPTION: dict[str, Any] = {
-    "name": "Trigger Spark Pulse Check-In",
-    "description": "Complete the First Spark starter quest or log a live household appliance pulse check-in.",
+CLEAR_CHAT_HISTORY_UI_DESCRIPTION: dict[str, Any] = {
+    "name": "Clear Chat History",
+    "description": "Clear the Household Group Chat ring buffer and post a fresh welcome message.",
     "fields": {},
 }
 
@@ -214,32 +225,25 @@ async def _async_register_static_and_ws(hass: HomeAssistant) -> None:
 def _get_runtime(hass: HomeAssistant) -> HomeChronicleRuntimeData | None:
     """Resolve current active `HomeChronicleRuntimeData` across reloads."""
     raw = hass.data.get(DOMAIN)
-    if isinstance(raw, dict) and isinstance(raw.get("runtime"), HomeChronicleRuntimeData):
+    if isinstance(raw, dict) and isinstance(
+        raw.get("runtime"), HomeChronicleRuntimeData
+    ):
         return raw["runtime"]
     return None
 
 
 def _register_services(hass: HomeAssistant) -> None:
-    """Register HomeChronicle actions idempotently resolving active runtime per call."""
+    """Register HomeChronicle group-chat actions idempotently."""
 
-    async def _handle_dismiss_quest(call: ServiceCall) -> None:
+    async def _handle_prompt_banter(call: ServiceCall) -> ServiceResponse:
         rt = _get_runtime(hass)
         if rt is None:
             raise ServiceValidationError("HomeChronicle is not currently loaded.")
-        quest_id = str(call.data["quest_id"]).strip()
-        if rt.manager.dismiss_quest(quest_id):
-            await rt.manager.async_save_now()
-            rt.manager.notify_subscribers()
-
-    async def _handle_reroll_quests(_call: ServiceCall) -> None:
-        rt = _get_runtime(hass)
-        if rt is None:
-            raise ServiceValidationError("HomeChronicle is not currently loaded.")
-        if rt.llm.is_full_mode_enabled() and rt.llm.can_spend_budget(priority=True):
-            generated = await rt.llm.async_generate_quests()
-            if generated:
-                return
-        await rt.engine.async_shuffle_local_quests()
+        topic = str(call.data.get("topic") or "").strip()
+        result = await rt.engine.async_prompt_banter(topic=topic)
+        if call.return_response:
+            return result
+        return None
 
     async def _handle_dismiss_chat_message(call: ServiceCall) -> None:
         rt = _get_runtime(hass)
@@ -250,44 +254,24 @@ def _register_services(hass: HomeAssistant) -> None:
             await rt.manager.async_save_now()
             rt.manager.notify_subscribers()
 
-    async def _handle_trigger_weekly_recap(call: ServiceCall) -> ServiceResponse:
+    async def _handle_clear_chat_history(_call: ServiceCall) -> None:
         rt = _get_runtime(hass)
         if rt is None:
             raise ServiceValidationError("HomeChronicle is not currently loaded.")
-        recap = await rt.engine.async_generate_weekly_recap()
-        if call.return_response:
-            return recap
-        return None
+        rt.manager.clear_chat_messages()
+        await rt.manager.async_save_now()
+        rt.manager.notify_subscribers()
 
-    async def _handle_spark_pulse(call: ServiceCall) -> ServiceResponse:
-        rt = _get_runtime(hass)
-        if rt is None:
-            raise ServiceValidationError("HomeChronicle is not currently loaded.")
-        result = await rt.engine.async_trigger_spark_pulse()
-        if call.return_response:
-            return result
-        return None
-
-    if not hass.services.has_service(DOMAIN, SERVICE_DISMISS_QUEST):
+    if not hass.services.has_service(DOMAIN, SERVICE_PROMPT_BANTER):
         hass.services.async_register(
             DOMAIN,
-            SERVICE_DISMISS_QUEST,
-            _handle_dismiss_quest,
-            schema=vol.Schema({vol.Required("quest_id"): cv.string}),
+            SERVICE_PROMPT_BANTER,
+            _handle_prompt_banter,
+            schema=vol.Schema({vol.Optional("topic"): cv.string}),
+            supports_response=SupportsResponse.OPTIONAL,
         )
         async_set_service_schema(
-            hass, DOMAIN, SERVICE_DISMISS_QUEST, DISMISS_QUEST_UI_DESCRIPTION
-        )
-
-    if not hass.services.has_service(DOMAIN, SERVICE_REROLL_QUESTS):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_REROLL_QUESTS,
-            _handle_reroll_quests,
-            schema=vol.Schema({}),
-        )
-        async_set_service_schema(
-            hass, DOMAIN, SERVICE_REROLL_QUESTS, REROLL_QUESTS_UI_DESCRIPTION
+            hass, DOMAIN, SERVICE_PROMPT_BANTER, PROMPT_BANTER_UI_DESCRIPTION
         )
 
     if not hass.services.has_service(DOMAIN, SERVICE_DISMISS_CHAT_MESSAGE):
@@ -304,45 +288,27 @@ def _register_services(hass: HomeAssistant) -> None:
             DISMISS_CHAT_MESSAGE_UI_DESCRIPTION,
         )
 
-    if not hass.services.has_service(DOMAIN, SERVICE_TRIGGER_WEEKLY_RECAP):
+    if not hass.services.has_service(DOMAIN, SERVICE_CLEAR_CHAT_HISTORY):
         hass.services.async_register(
             DOMAIN,
-            SERVICE_TRIGGER_WEEKLY_RECAP,
-            _handle_trigger_weekly_recap,
+            SERVICE_CLEAR_CHAT_HISTORY,
+            _handle_clear_chat_history,
             schema=vol.Schema({}),
-            supports_response=SupportsResponse.OPTIONAL,
         )
         async_set_service_schema(
             hass,
             DOMAIN,
-            SERVICE_TRIGGER_WEEKLY_RECAP,
-            TRIGGER_WEEKLY_RECAP_UI_DESCRIPTION,
-        )
-
-    if not hass.services.has_service(DOMAIN, SERVICE_SPARK_PULSE):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_SPARK_PULSE,
-            _handle_spark_pulse,
-            schema=vol.Schema({}),
-            supports_response=SupportsResponse.OPTIONAL,
-        )
-        async_set_service_schema(
-            hass,
-            DOMAIN,
-            SERVICE_SPARK_PULSE,
-            SPARK_PULSE_UI_DESCRIPTION,
+            SERVICE_CLEAR_CHAT_HISTORY,
+            CLEAR_CHAT_HISTORY_UI_DESCRIPTION,
         )
 
 
 def _unregister_services(hass: HomeAssistant) -> None:
     """Remove HomeChronicle services when the integration entry unloads."""
     for srv in (
-        SERVICE_DISMISS_QUEST,
-        SERVICE_REROLL_QUESTS,
+        SERVICE_PROMPT_BANTER,
         SERVICE_DISMISS_CHAT_MESSAGE,
-        SERVICE_TRIGGER_WEEKLY_RECAP,
-        SERVICE_SPARK_PULSE,
+        SERVICE_CLEAR_CHAT_HISTORY,
     ):
         if hass.services.has_service(DOMAIN, srv):
             hass.services.async_remove(DOMAIN, srv)
@@ -354,7 +320,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: HomeChronicleConfigEntry
+) -> bool:
     """Set up HomeChronicle from a UI ConfigEntry."""
     await _async_register_static_and_ws(hass)
 
@@ -370,20 +338,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
     engine = HomeChronicleEngine(hass, store, llm, gatekeeper)
     engine.update_config(merged_cfg)
 
-    async def _ws_reroll_quests(**_kwargs: Any) -> dict[str, Any]:
-        if llm.is_full_mode_enabled() and llm.can_spend_budget(priority=True):
-            generated = await llm.async_generate_quests()
-            if generated:
-                return {"generated_count": len(generated), "mode": "full"}
-        shuffled = await engine.async_shuffle_local_quests()
-        return {"generated_count": len(shuffled), "mode": "lite"}
+    async def _ws_prompt_banter(
+        payload: dict[str, Any], **_kwargs: Any
+    ) -> dict[str, Any]:
+        topic = str(payload.get("topic") or "").strip()[:140]
+        return await engine.async_prompt_banter(topic=topic)
 
-    async def _ws_trigger_recap(**_kwargs: Any) -> dict[str, Any]:
-        recap = await engine.async_generate_weekly_recap()
-        return {"recap": recap}
-
-    async def _ws_spark_pulse(**_kwargs: Any) -> dict[str, Any]:
-        return await engine.async_trigger_spark_pulse()
+    async def _ws_suggest_cast_entities(
+        is_admin: bool = False, **_kwargs: Any
+    ) -> dict[str, Any]:
+        if not is_admin:
+            raise Unauthorized
+        discovered = async_discover_tracked_entities(hass)
+        suggestions = [
+            build_auto_cast_member(eid, alias, hass.states.get(eid))
+            for eid, alias in discovered.items()
+        ]
+        return {
+            "recommended_entity_ids": list(discovered.keys()),
+            "suggestions": suggestions,
+        }
 
     async def _ws_test_conversation_agent(
         payload: dict[str, Any], is_admin: bool = False, **_kwargs: Any
@@ -397,18 +371,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
                 "ok": False,
                 "error": "Pick or enter a Conversation Agent ID first.",
             }
+        if err == "non_generative_agent":
+            return {
+                "ok": False,
+                "error": (
+                    f"'{agent_id}' looks like Home Assistant's built-in intent pipeline "
+                    "(no generative LLM attached). Select an Ollama, OpenAI, Gemini, or "
+                    "LLM-backed Assist pipeline instead."
+                ),
+            }
         if err:
             return {
                 "ok": False,
                 "error": (
                     f"Could not reach '{agent_id}' within 5s. Confirm your Assist or Ollama "
-                    "integration is running under Settings → Devices & Services."
+                    "integration is running under Settings -> Devices & Services."
                 ),
             }
         return {
             "ok": True,
             "agent_id": agent_id,
-            "sample": sample or "Agent responded and is ready for HomeChronicle!",
+            "sample": sample or "Agent responded and is ready for Group Chat banter!",
         }
 
     async def _ws_configure_chronicle_setup(
@@ -436,7 +419,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
             err, _ = await async_validate_conversation_agent(hass, agent_raw)
             if err == "agent_required":
                 raise ValueError(
-                    "Select an Assist or Local LLM Conversation Agent, or switch to Built-in Local Storyteller."
+                    "Select an Assist or Local LLM Conversation Agent, or switch to Built-in Local Banter."
+                )
+            if err == "non_generative_agent":
+                raise ValueError(
+                    f"'{agent_raw}' is the non-LLM intent pipeline. Pick an LLM-backed Assist or Ollama agent."
                 )
             if err:
                 raise ValueError(
@@ -446,16 +433,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
         allowed_personas = (
             {PERSONA_OFF, *FULL_PERSONAS}
             if mode == MODE_FULL
-            else {PERSONA_OFF, PERSONA_HOME_NARRATOR}
+            else {PERSONA_OFF, PERSONA_OBSERVANT_HOME}
         )
         persona = str(
             payload.get(
                 CONF_NARRATOR_PERSONA,
-                cur_cfg.get(CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR),
+                cur_cfg.get(CONF_NARRATOR_PERSONA, PERSONA_OBSERVANT_HOME),
             )
         ).strip()
         if persona not in allowed_personas:
-            persona = PERSONA_HOME_NARRATOR
+            persona = PERSONA_OBSERVANT_HOME
 
         custom_prompt = str(
             payload.get(
@@ -465,7 +452,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
         ).strip()
         if len(custom_prompt) > MAX_CUSTOM_PERSONA_CHARS:
             raise ValueError(
-                f"Custom persona prompt must be {MAX_CUSTOM_PERSONA_CHARS} characters or fewer."
+                f"Custom House Voice prompt must be {MAX_CUSTOM_PERSONA_CHARS} characters or fewer."
             )
 
         auto_cast = bool(
@@ -474,12 +461,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
                 cur_cfg.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES),
             )
         )
-        house_name = str(
+        chime_in = bool(
             payload.get(
-                CONF_HOUSE_NAME,
-                cur_cfg.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME,
+                CONF_CHRONICLE_CHIME_IN,
+                cur_cfg.get(CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN),
             )
-        ).strip()[:60] or DEFAULT_HOUSE_NAME
+        )
+        house_name = (
+            str(
+                payload.get(
+                    CONF_HOUSE_NAME,
+                    cur_cfg.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME,
+                )
+            ).strip()[:60]
+            or DEFAULT_HOUSE_NAME
+        )
 
         existing_tracked = (
             dict(cur_cfg.get(CONF_TRACKED_ENTITIES))
@@ -494,11 +490,87 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
             chosen_ids = [
                 str(eid).strip()
                 for eid in payload["tracked_entity_ids"]
-                if str(eid).strip()
-            ]
-            updated_tracked = parse_aliases_text(
-                None, chosen_ids, existing_tracked, selectable
+                if str(eid).strip() and "." in str(eid).strip()
+            ][:MAX_CAST_MEMBERS]
+            alias_overrides = (
+                payload.get("entity_aliases")
+                if isinstance(payload.get("entity_aliases"), dict)
+                else None
             )
+            updated_tracked = parse_aliases_text(
+                alias_overrides, chosen_ids, existing_tracked, selectable
+            )
+
+        existing_cast = (
+            list(cur_cfg.get(CONF_CAST_MEMBERS))
+            if isinstance(cur_cfg.get(CONF_CAST_MEMBERS), list)
+            else []
+        )
+        updated_cast = existing_cast
+        if CONF_CAST_MEMBERS in payload:
+            parsed_cast, cast_err = parse_cast_members_input(
+                payload.get(CONF_CAST_MEMBERS), updated_tracked
+            )
+            if cast_err:
+                raise ValueError("Invalid cast personality entry.")
+            updated_cast = parsed_cast
+        elif isinstance(payload.get("tracked_entity_ids"), list):
+            # Keep custom overrides only for entities still in the cast
+            updated_cast = [
+                c
+                for c in existing_cast
+                if isinstance(c, dict) and c.get("entity_id") in updated_tracked
+            ]
+
+        def _coerce_clamped_int(
+            raw_val: Any, default: int, min_val: int, max_val: int, field_name: str
+        ) -> int:
+            if raw_val is None or raw_val == "":
+                return default
+            if isinstance(raw_val, bool) or not isinstance(
+                raw_val, (int, float, str)
+            ):
+                raise ValueError(f"Invalid integer value for '{field_name}'.")
+            try:
+                parsed = int(raw_val)
+            except (TypeError, ValueError) as err:
+                raise ValueError(f"Invalid integer value for '{field_name}'.") from err
+            return max(min_val, min(max_val, parsed))
+
+        daily_cap = _coerce_clamped_int(
+            payload.get(CONF_DAILY_LLM_CAP),
+            int(cur_cfg.get(CONF_DAILY_LLM_CAP) or DEFAULT_DAILY_LLM_CAP),
+            MIN_DAILY_LLM_CAP,
+            MAX_DAILY_LLM_CAP,
+            CONF_DAILY_LLM_CAP,
+        )
+        global_cd = _coerce_clamped_int(
+            payload.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN),
+            int(
+                cur_cfg.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN)
+                or DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN
+            ),
+            MIN_GLOBAL_BANTER_COOLDOWN_MIN,
+            MAX_GLOBAL_BANTER_COOLDOWN_MIN,
+            CONF_GLOBAL_BANTER_COOLDOWN_MIN,
+        )
+        entity_cd = _coerce_clamped_int(
+            payload.get(CONF_PER_ENTITY_COOLDOWN_MIN),
+            int(
+                cur_cfg.get(CONF_PER_ENTITY_COOLDOWN_MIN)
+                or DEFAULT_PER_ENTITY_COOLDOWN_MIN
+            ),
+            MIN_PER_ENTITY_COOLDOWN_MIN,
+            MAX_PER_ENTITY_COOLDOWN_MIN,
+            CONF_PER_ENTITY_COOLDOWN_MIN,
+        )
+        batch_sec = _coerce_clamped_int(
+            payload.get(CONF_BATCH_WINDOW_SEC),
+            int(cur_cfg.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC),
+            MIN_BATCH_WINDOW_SEC,
+            MAX_BATCH_WINDOW_SEC,
+            CONF_BATCH_WINDOW_SEC,
+        )
 
         new_options = dict(entry.options)
         new_options.update(
@@ -508,12 +580,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
                 CONF_CONVERSATION_AGENT_ID: agent_raw if mode == MODE_FULL else None,
                 CONF_NARRATOR_PERSONA: persona,
                 CONF_CUSTOM_PERSONA_PROMPT: custom_prompt if mode == MODE_FULL else "",
+                CONF_CHRONICLE_CHIME_IN: chime_in,
                 CONF_AUTO_CAST_APPLIANCES: auto_cast,
                 CONF_TRACKED_ENTITIES: updated_tracked,
+                CONF_CAST_MEMBERS: updated_cast,
+                CONF_DAILY_LLM_CAP: daily_cap,
+                CONF_GLOBAL_BANTER_COOLDOWN_MIN: global_cd,
+                CONF_PER_ENTITY_COOLDOWN_MIN: entity_cd,
+                CONF_BATCH_WINDOW_SEC: batch_sec,
             }
         )
         hass.config_entries.async_update_entry(entry, options=new_options)
-        # Ensure immediate state reflection even before async update listener settles
         refreshed_cfg = merge_entry_config(entry)
         runtime_data.config = refreshed_cfg
         if isinstance(hass.data.get(DOMAIN), dict):
@@ -527,10 +604,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
             "tracked_count": len(updated_tracked),
         }
 
-    store.register_action_handler("reroll_quests", _ws_reroll_quests)
-    store.register_action_handler("trigger_weekly_recap", _ws_trigger_recap)
-    store.register_action_handler("spark_pulse", _ws_spark_pulse)
-    store.register_action_handler("test_conversation_agent", _ws_test_conversation_agent)
+    store.register_action_handler("prompt_banter", _ws_prompt_banter)
+    store.register_action_handler("suggest_cast_entities", _ws_suggest_cast_entities)
+    store.register_action_handler(
+        "test_conversation_agent", _ws_test_conversation_agent
+    )
     store.register_action_handler(
         "configure_chronicle_setup", _ws_configure_chronicle_setup
     )
@@ -583,7 +661,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: HomeChronicleConfigEntry
+) -> bool:
     """Unload HomeChronicle platforms, listeners, schedulers, and flush `.storage`."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not unload_ok:
@@ -595,7 +675,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeChronicleConfigEntr
     midnight_unsub: CALLBACK_TYPE | None = (
         runtime_data.midnight_unsub
         if runtime_data is not None
-        else (domain_data.get("midnight_unsub") if isinstance(domain_data, dict) else None)
+        else (
+            domain_data.get("midnight_unsub") if isinstance(domain_data, dict) else None
+        )
     )
     if midnight_unsub is not None:
         midnight_unsub()

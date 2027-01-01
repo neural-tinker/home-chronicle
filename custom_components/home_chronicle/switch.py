@@ -30,7 +30,7 @@ async def async_setup_entry(
 
 
 class HomeChronicleNotificationsSwitch(SwitchEntity):
-    """Master kill-switch muting push/TTS while background RPG tracking continues."""
+    """Master kill-switch muting push/TTS while background group-chat observation continues."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False

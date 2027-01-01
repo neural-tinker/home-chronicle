@@ -91,7 +91,7 @@ async def ws_subscribe(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Subscribe to real-time HomeChronicle RPG, quest, streak, and chat updates."""
+    """Subscribe to real-time HomeChronicle household group-chat and cast updates."""
     manager = _get_manager(hass)
     if manager is None:
         connection.send_error(
@@ -142,22 +142,17 @@ async def ws_chat_subscribe(
         return
     await manager.async_load()
     msg_id = msg["id"]
-    user_id = connection.user.id if connection.user else None
     include_roasts = bool(msg.get("include_roasts", True))
 
     @callback
     def _push_chat() -> None:
-        snapshot = manager.get_state_for_user(
-            user_id,
-            include_roasts=include_roasts,
-            quiet_hours_active=_is_quiet_now(hass),
-        )
+        feed = manager.get_chat_feed_for_user(include_roasts=include_roasts)
         connection.send_message(
             websocket_api.event_message(
                 msg_id,
                 {
-                    "revision": snapshot["revision"],
-                    "messages": snapshot["group_chat"],
+                    "revision": feed["revision"],
+                    "messages": feed["group_chat"],
                 },
             )
         )
@@ -201,7 +196,7 @@ async def ws_chat_dismiss(
             "You do not have permission for this action.",
         )
         return
-    except ValueError as err:
+    except (ValueError, TypeError) as err:
         connection.send_error(
             msg["id"],
             websocket_api.ERR_INVALID_FORMAT,
@@ -255,7 +250,7 @@ async def ws_mutate(
             str(err),
         )
         return
-    except ValueError as err:
+    except (ValueError, TypeError) as err:
         connection.send_error(
             msg["id"],
             websocket_api.ERR_INVALID_FORMAT,

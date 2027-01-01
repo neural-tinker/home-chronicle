@@ -43,7 +43,7 @@ TO_REDACT: set[str] = {
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    """Return redacted state summary, budget counters, and active rules (no private prompts)."""
+    """Return redacted group-chat state summary and budget counters (no private prompts)."""
     cfg = merge_entry_config(entry)
     runtime = getattr(entry, "runtime_data", None)
     domain_data = hass.data.get(DOMAIN) or {}
@@ -71,29 +71,6 @@ async def async_get_config_entry_diagnostics(
     state_summary: dict[str, Any] = {}
     if store is not None:
         raw = store.data
-        active_quests = [
-            {
-                "id": q.get("id"),
-                "source": q.get("source"),
-                "xp": q.get("xp"),
-                "rarity": q.get("rarity"),
-                "primitive": (q.get("rule") or {}).get("primitive"),
-                "progress": q.get("progress"),
-            }
-            for q in raw.get("quests", {}).get("active", [])
-            if isinstance(q, dict)
-        ]
-        streaks_summary = {
-            sid: {
-                "type": s.get("type"),
-                "current": s.get("current"),
-                "best": s.get("best"),
-                "violated_today": s.get("violated_today"),
-                "completed_today": s.get("completed_today"),
-            }
-            for sid, s in (raw.get("streaks") or {}).items()
-            if isinstance(s, dict)
-        }
         state_summary = {
             "revision": raw.get("revision"),
             "house": raw.get("house"),
@@ -105,13 +82,7 @@ async def async_get_config_entry_diagnostics(
                     raw.get("budget", {}).get("entity_cooldowns") or {}
                 ),
             },
-            "streaks": streaks_summary,
-            "active_rules": active_quests,
-            "unlocked_achievements_count": len(
-                raw.get("quests", {}).get("unlocked", [])
-            ),
             "group_chat_buffer_size": len(raw.get("group_chat", [])),
-            "almanac_days_recorded": len(store.almanac.get("days", {})),
         }
 
     raw_prompt = str(cfg.get(CONF_CUSTOM_PERSONA_PROMPT) or "")
@@ -129,7 +100,7 @@ async def async_get_config_entry_diagnostics(
             "tracked_entities_count": tracked_count,
             "tracked_domains": tracked_domains,
             "person_privacy_tier_counts": tier_counts,
-            "cast_members_count": cast_count,
+            "custom_cast_overrides_count": cast_count,
             "auto_cast_appliances": bool(
                 cfg.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
             ),

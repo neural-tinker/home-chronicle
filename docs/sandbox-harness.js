@@ -71,6 +71,28 @@ const SANDBOX_MDI_PATHS = Object.freeze({
   "mdi:filter-variant": "M6,13H18V11H6M3,6V8H21V6M10,18H14V16H10V18Z",
   "mdi:tune":
     "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
+  "mdi:tune-variant":
+    "M8,13C6.14,13 4.59,14.28 4.14,16H2V18H4.14C4.59,19.72 6.14,21 8,21C9.86,21 11.41,19.72 11.86,18H22V16H11.86C11.41,14.28 9.86,13 8,13M8,19A2,2 0 0,1 6,17A2,2 0 0,1 8,15A2,2 0 0,1 10,17A2,2 0 0,1 8,19M19.86,6C19.41,4.28 17.86,3 16,3C14.14,3 12.59,4.28 12.14,6H2V8H12.14C12.59,9.72 14.14,11 16,11C17.86,11 19.41,9.72 19.86,8H22V6H19.86M16,9A2,2 0 0,1 14,7A2,2 0 0,1 16,5A2,2 0 0,1 18,7A2,2 0 0,1 16,9Z",
+  "mdi:home-heart":
+    "M12,3L2,12H5V20H19V12H22L12,3M12,18C12,18 7.5,14.9 7.5,12.1C7.5,10.7 8.6,9.5 10,9.5C10.9,9.5 11.6,10 12,10.6C12.4,10 13.1,9.5 14,9.5C15.4,9.5 16.5,10.7 16.5,12.1C16.5,14.9 12,18 12,18Z",
+  "mdi:forum-plus-outline":
+    "M20,2H8A2,2 0 0,0 6,4V12A2,2 0 0,0 8,14H18L22,18V4A2,2 0 0,0 20,2M20,13.17L18.83,12H8V4H20V13.17M4,6H2V16A2,2 0 0,0 4,18H16V16H4V6M15,7H13V5H11V7H9V9H11V11H13V9H15V7Z",
+  "mdi:broom":
+    "M19.36,2.72L20.78,4.14L15.06,9.85C16.13,11.39 16.28,13.24 15.38,14.44L9.06,8.12C10.26,7.22 12.11,7.37 13.65,8.44L19.36,2.72M5.93,17.57C3.92,15.56 2.69,13.16 2.35,10.92L7.23,8.83L14.67,16.27L12.58,21.15C10.34,20.81 7.94,19.58 5.93,17.57Z",
+  "mdi:tumble-dryer":
+    "M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M7,4A1,1 0 0,0 6,5A1,1 0 0,0 7,6A1,1 0 0,0 8,5A1,1 0 0,0 7,4M10,4A1,1 0 0,0 9,5A1,1 0 0,0 10,6A1,1 0 0,0 11,5A1,1 0 0,0 10,4M12,8A6,6 0 0,0 6,14A6,6 0 0,0 12,20A6,6 0 0,0 18,14A6,6 0 0,0 12,8M12,10A4,4 0 0,1 16,14A4,4 0 0,1 12,18A4,4 0 0,1 8,14A4,4 0 0,1 12,10Z",
+  "mdi:dishwasher":
+    "M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M6,4V7H18V4H6M6,9V20H18V9H6M8,11H16V13H8V11M8,15H16V17H8V15Z",
+  "mdi:robot-vacuum":
+    "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,11A1,1 0 0,1 13,12A1,1 0 0,1 12,13A1,1 0 0,1 11,12A1,1 0 0,1 12,11Z",
+  "mdi:television":
+    "M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z",
+  "mdi:minus-circle-outline":
+    "M7,11H17V13H7V11M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z",
+  "mdi:connection":
+    "M21.4,7.5C22.2,8.3 22.2,9.6 21.4,10.3L18.6,13.1L10.8,5.3L13.6,2.5C14.4,1.7 15.7,1.7 16.4,2.5L18.2,4.3L21.2,1.3L22.6,2.7L19.6,5.7L21.4,7.5M15.6,13.3L14.2,11.9L11.4,14.7L9.3,12.6L12.1,9.8L10.7,8.4L7.9,11.2L6.4,9.8L3.6,12.6C2.8,13.4 2.8,14.7 3.6,15.4L5.4,17.2L1.4,21.2L2.8,22.6L6.8,18.6L8.6,20.4C9.4,21.2 10.7,21.2 11.4,20.4L14.2,17.6L12.8,16.2L15.6,13.3Z",
+  "mdi:arrow-down":
+    "M11,4H13V16L18.5,10.5L19.92,11.92L12,19.84L4.08,11.92L5.5,10.5L11,16V4Z",
   "mdi:play": "M8,5.14V19.14L19,12.14L8,5.14Z",
   "mdi:pause": "M14,19H18V5H14M6,19H10V5H6V19Z",
   "mdi:stop": "M18,18H6V6H18V18Z",
@@ -2466,110 +2488,204 @@ async function importFirstAvailable(candidates) {
   throw lastErr || new Error(`Unable to import module from candidates: ${candidates.join(", ")}`);
 }
 
-const HC_LEVEL_TITLES = [
-  "Humble Hearth",
-  "Steady Sanctum",
-  "Clockwork Keep",
-  "Gilded Bastion",
-  "Citadel of Order",
-  "Sovereign Estate",
-];
+const HC_PERSONA_LABELS = Object.freeze({
+  off: "Off (Paused)",
+  observant_home: "Observant Home",
+  weary_foundation: "Weary Foundation",
+  dignified_manor: "Dignified Manor",
+  smart_chassis: "Smart Grid Chassis",
+  deadpan_house: "Deadpan House",
+  custom: "Custom House Voice",
+});
 
-const HC_LLM_QUEST_POOL = [
+const HC_DEFAULT_CAST = [
   {
-    id: "llm_midnight_fridge_truce",
-    source: "llm",
-    title: "Midnight Fridge Truce",
-    flavor: "Keep the Kitchen Fridge closed between 23:00 and 06:00 for 2 consecutive nights.",
-    xp: 200,
-    rarity: "rare",
-    progress: { current: 1, target: 2 },
-  },
-  {
-    id: "llm_laundry_sprint",
-    source: "llm",
-    title: "Spin Cycle Sovereign",
-    flavor: "Complete 2 Laundry Washer cycles without leaving wet clothes idle past 30 minutes.",
-    xp: 180,
-    rarity: "uncommon",
-    progress: { current: 1, target: 2 },
-  },
-  {
-    id: "llm_thermal_diplomat",
-    source: "llm",
-    title: "Thermal Diplomat",
-    flavor: "Hold Main Thermostat within 1°C of target comfort band for 6 straight hours.",
-    xp: 220,
-    rarity: "rare",
-    progress: { current: 3, target: 6 },
-  },
-  {
-    id: "llm_curfew_warden",
-    source: "llm",
-    title: "Curfew Warden",
-    flavor: "Lock every exterior entry before 22:30 three evenings in a row.",
-    xp: 250,
-    rarity: "epic",
-    progress: { current: 2, target: 3 },
-  },
-];
-
-const HC_BANTER_POOL = [
-  {
-    sender_type: "appliance",
-    sender_entity: "sensor.kitchen_fridge_door",
-    sender_name: "Kitchen Fridge",
-    avatar: "mdi:fridge-outline",
-    accent_color: "#38bdf8",
-    message: "That's the fourth inspection in twenty minutes. The leftovers have not evolved.",
-    is_roast: false,
-  },
-  {
-    sender_type: "appliance",
-    sender_entity: "climate.main_thermostat",
-    sender_name: "Main Thermostat",
+    entity_id: "climate.living_room",
+    name: "Living Room Thermostat",
+    role: "Hearth Keeper",
+    persona: "Fussy temperature perfectionist outraged whenever doors open while heating",
     avatar: "mdi:thermostat",
-    accent_color: "#fb923c",
-    message: "Someone nudged me up two degrees and immediately opened the patio door. Bold strategy.",
-    is_roast: true,
+    accent_color: "#fb8c00",
+    state: "heat",
+    live_status: "heat · heating · 71°",
+    is_active: true,
   },
   {
-    sender_type: "appliance",
-    sender_entity: "sensor.washer_state",
-    sender_name: "Laundry Washer",
+    entity_id: "binary_sensor.patio_door",
+    name: "Patio Door",
+    role: "Threshold Warden",
+    persona: "Gossipy entryway lookout reporting breezes and pacing",
+    avatar: "mdi:door-open",
+    accent_color: "#5e35b1",
+    state: "on",
+    live_status: "open",
+    is_active: true,
+  },
+  {
+    entity_id: "binary_sensor.kitchen_fridge",
+    name: "Kitchen Fridge",
+    role: "Frost Keeper",
+    persona: "Crisp, snack-counting guardian of chilled shelves",
+    avatar: "mdi:fridge-outline",
+    accent_color: "#0288d1",
+    state: "off",
+    live_status: "closed",
+    is_active: false,
+  },
+  {
+    entity_id: "sensor.washer_power",
+    name: "Laundry Washer",
+    role: "Suds Captain",
+    persona: "Hardworking spin-cycle quartermaster who passes wet towels to the Dryer",
     avatar: "mdi:washing-machine",
-    accent_color: "#a78bfa",
-    message: "Spin cycle victorious! Towels await liberation before they unionize.",
-    is_roast: false,
+    accent_color: "#00897b",
+    state: "485",
+    live_status: "485 W",
+    is_active: true,
   },
   {
-    sender_type: "chronicle",
-    sender_entity: null,
-    sender_name: "Victorian Butler",
-    avatar: "mdi:book-open-page-variant-outline",
-    accent_color: "",
-    message: "Might I observe that the Front Door has seen brisker traffic than Paddington Station?",
-    is_roast: true,
+    entity_id: "sensor.dryer_power",
+    name: "Laundry Dryer",
+    role: "Tumble Bard",
+    persona: "Dramatic lint-collecting dramatist dreading heavy towel shifts",
+    avatar: "mdi:tumble-dryer",
+    accent_color: "#e65100",
+    state: "3",
+    live_status: "3 W",
+    is_active: false,
+  },
+  {
+    entity_id: "sensor.dishwasher_power",
+    name: "Smart Dishwasher",
+    role: "Steam Quartermaster",
+    persona: "Meticulous rinse-cycle perfectionist judging un-rinsed mugs",
+    avatar: "mdi:dishwasher",
+    accent_color: "#0097a7",
+    state: "0",
+    live_status: "0 W",
+    is_active: false,
+  },
+  {
+    entity_id: "sensor.home_power",
+    name: "Whole-Home Power",
+    role: "Grid Accountant",
+    persona: "Sharp-eyed wattage auditor tracking every breaker spike",
+    avatar: "mdi:flash",
+    accent_color: "#f9a825",
+    state: "3840",
+    live_status: "3840 W",
+    is_active: true,
+  },
+  {
+    entity_id: "lock.front_lock",
+    name: "Front Door Lock",
+    role: "Bolt Sentinel",
+    persona: "Stoic night-watch guardian who double-checks the deadbolt",
+    avatar: "mdi:lock",
+    accent_color: "#43a047",
+    state: "locked",
+    live_status: "locked",
+    is_active: false,
+  },
+  {
+    entity_id: "vacuum.roborock",
+    name: "Hallway Vacuum",
+    role: "Crumb Scout",
+    persona: "Restless floor patroller quietly cataloguing hallway dust",
+    avatar: "mdi:robot-vacuum",
+    accent_color: "#7b1fa2",
+    state: "docked",
+    live_status: "docked",
+    is_active: false,
+  },
+  {
+    entity_id: "media_player.living_room_tv",
+    name: "Living Room TV",
+    role: "Cinema Narrator",
+    persona: "Lounge critic commenting on marathon viewing sessions",
+    avatar: "mdi:television",
+    accent_color: "#1e88e5",
+    state: "idle",
+    live_status: "idle",
+    is_active: false,
   },
 ];
 
-const HC_ALMANAC_POOL = [
+const HC_ROLLCALL_THREADS = [
   {
-    year: 2025,
-    highlights: {
-      door_opens: 14,
-      fridge_opens: 9,
-      peak_power_w: 3420,
-      notable_event: "Unlocked 'Bastion Under Lock' (+150 XP)",
-    },
+    trigger: "Roll call · Laundry & Grid",
+    messages: [
+      {
+        sender_type: "entity",
+        sender_entity: "sensor.washer_power",
+        sender_name: "Laundry Washer",
+        sender_role: "Suds Captain",
+        avatar: "mdi:washing-machine",
+        accent_color: "#00897b",
+        message: "Final spin at 485 W! Towels are nearly ready for transfer — warm up, Dryer.",
+        is_roast: false,
+      },
+      {
+        sender_type: "entity",
+        sender_entity: "sensor.dryer_power",
+        sender_name: "Laundry Dryer",
+        sender_role: "Tumble Bard",
+        avatar: "mdi:tumble-dryer",
+        accent_color: "#e65100",
+        message: "Oh marvelous, another mountain of damp bath sheets. My lint trap just sighed.",
+        is_roast: false,
+      },
+    ],
   },
   {
-    year: 2024,
-    highlights: {
-      door_opens: 19,
-      climate_changes: 2,
-      notable_event: "12-day 'Morning Spark' streak peak",
-    },
+    trigger: "Roll call · Kitchen & House",
+    messages: [
+      {
+        sender_type: "entity",
+        sender_entity: "binary_sensor.kitchen_fridge",
+        sender_name: "Kitchen Fridge",
+        sender_role: "Frost Keeper",
+        avatar: "mdi:fridge-outline",
+        accent_color: "#0288d1",
+        message: "Four snack inspections since noon. The leftovers have not mysteriously upgraded.",
+        is_roast: true,
+      },
+      {
+        sender_type: "chronicle",
+        sender_entity: null,
+        sender_name: "The House",
+        sender_role: "Observant Home",
+        avatar: "mdi:home-heart",
+        accent_color: "",
+        message: "In my defense, my floorboards only creaked twice on the way to the kitchen.",
+        is_roast: false,
+      },
+    ],
+  },
+  {
+    trigger: "Roll call · Perimeter Check",
+    messages: [
+      {
+        sender_type: "entity",
+        sender_entity: "lock.front_lock",
+        sender_name: "Front Door Lock",
+        sender_role: "Bolt Sentinel",
+        avatar: "mdi:lock",
+        accent_color: "#43a047",
+        message: "Deadbolt engaged, front perimeter secure. Unlike certain patio doors I could name.",
+        is_roast: false,
+      },
+      {
+        sender_type: "entity",
+        sender_entity: "vacuum.roborock",
+        sender_name: "Hallway Vacuum",
+        sender_role: "Crumb Scout",
+        avatar: "mdi:robot-vacuum",
+        accent_color: "#7b1fa2",
+        message: "Docked at 100% and eyeing the crumbs near the sofa. Just give me the word.",
+        is_roast: false,
+      },
+    ],
   },
 ];
 
@@ -2579,21 +2695,20 @@ class HomeChronicleMockBackend {
     this.pushLog = pushLog;
     this.subscribers = new Set();
     this.chatSubscribers = new Set();
-    this._questCursor = 0;
-    this._banterCursor = 0;
-    this._almanacCursor = 0;
+    this._rollcallCursor = 0;
     this._msgSeq = 100;
+    this._threadSeq = 10;
     this.reset();
   }
 
+  _timeLabel() {
+    return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
   _buildInitialState() {
-    const trackedEntities = [
-      "binary_sensor.front_door",
-      "lock.front_door",
-      "climate.main_thermostat",
-      "sensor.kitchen_fridge_door",
-      "sensor.washer_state",
-    ];
+    const castMembers = deepClone(HC_DEFAULT_CAST);
+    const trackedIds = castMembers.map((m) => m.entity_id);
+    const activeCount = castMembers.filter((m) => m.is_active).length;
     return {
       revision: 1,
       global_settings: {
@@ -2604,434 +2719,349 @@ class HomeChronicleMockBackend {
       card_settings: {},
       house: {
         name: "Sandbox Home",
-        operating_mode: "full",
-        narrator_persona: "victorian_butler",
-        conversation_agent_id: "conversation.ollama_llama3",
-        spark_pulse_ready: true,
-        xp: 320,
-        level: 2,
-        xp_to_next_level: 180,
-        title: "Steady Sanctum",
+        operating_mode: "lite",
+        conversation_agent_id: "",
+        narrator_persona: "observant_home",
+        narrator_label: HC_PERSONA_LABELS.observant_home,
+        chronicle_chime_in: true,
+        tracked_count: trackedIds.length,
+        cast_count: castMembers.length,
+        active_cast_count: activeCount,
+        recommended_min_cast: 10,
+        recommended_max_cast: 20,
       },
       setup: {
-        operating_mode: "full",
-        conversation_agent_id: "conversation.ollama_llama3",
-        narrator_persona: "victorian_butler",
-        custom_persona_prompt: "",
-        auto_cast_appliances: true,
-        setup_banner_dismissed: false,
+        operating_mode: "lite",
+        conversation_agent_id: "",
         available_agents: [
           {
             id: "conversation.ollama_llama3",
-            name: "Ollama (llama3.2:latest — Local)",
+            name: "Ollama (llama3.2:latest — Local LLM)",
             kind: "llm",
             hint: "Local LLM",
           },
           {
-            id: "conversation.home_assistant",
-            name: "Home Assistant Assist",
-            kind: "ha_assist",
-            hint: "HA Assist",
-          },
-          {
-            id: "conversation.google_generative_ai",
-            name: "Google Generative AI",
+            id: "conversation.openai_gpt4o_mini",
+            name: "OpenAI Conversation (gpt-4o-mini)",
             kind: "llm",
             hint: "Cloud LLM",
           },
-        ],
-        tracked_entities: trackedEntities,
-        selectable_entities: [
-          { entity_id: "binary_sensor.front_door", label: "Front Door", domain: "binary_sensor", selected: true },
-          { entity_id: "lock.front_door", label: "Front Door Lock", domain: "lock", selected: true },
-          { entity_id: "climate.main_thermostat", label: "Main Thermostat", domain: "climate", selected: true },
-          { entity_id: "sensor.kitchen_fridge_door", label: "Kitchen Fridge", domain: "sensor", selected: true },
-          { entity_id: "sensor.washer_state", label: "Laundry Washer", domain: "sensor", selected: true },
-        ],
-        cast_members: [
           {
-            entity_id: "sensor.kitchen_fridge_door",
-            name: "Kitchen Fridge",
-            role: "Cold-Chain Quartermaster",
-            avatar: "mdi:fridge-outline",
-            accent_color: "#38bdf8",
-          },
-          {
-            entity_id: "climate.main_thermostat",
-            name: "Main Thermostat",
-            role: "Hearth Keeper",
-            avatar: "mdi:thermostat",
-            accent_color: "#fb923c",
-          },
-          {
-            entity_id: "sensor.washer_state",
-            name: "Laundry Washer",
-            role: "Spin-Cycle Bard",
-            avatar: "mdi:washing-machine",
-            accent_color: "#a78bfa",
+            id: "conversation.home_assistant",
+            name: "Home Assistant Assist (Built-in Intent Pipeline)",
+            kind: "built_in",
+            hint: "Built-in HA Intent Pipeline (Requires LLM Agent for Banter)",
           },
         ],
+        narrator_persona: "observant_home",
+        custom_persona_prompt: "",
+        chronicle_chime_in: true,
+        auto_cast_appliances: true,
+        daily_llm_cap: 40,
+        global_banter_cooldown_min: 15,
+        per_entity_cooldown_min: 30,
+        batch_window_sec: 45,
+        tracked_entities: Object.fromEntries(castMembers.map((m) => [m.entity_id, m.name])),
+        custom_cast_members: [],
+        recommended_entity_ids: trackedIds.slice(),
+        selectable_entities: castMembers.map((m) => ({
+          entity_id: m.entity_id,
+          name: m.name,
+          role: m.role,
+          avatar: m.avatar,
+          selected: true,
+        })),
+        cast_members: castMembers,
+        setup_banner_dismissed: true,
       },
       budget: {
-        daily_cap: 20,
-        llm_calls_used: 4,
-        remaining: 16,
-        in_priority_reserve: false,
+        daily_cap: 40,
+        llm_calls_used: 0,
+        remaining: 40,
         quiet_hours_active: false,
-      },
-      streaks: {
-        secure_threshold: {
-          id: "secure_threshold",
-          title: "Sealed Thresholds",
-          description: "No exterior door or garage left open longer than 15 minutes.",
-          how_to_complete: "Keep Front Door closed (never open > 15 min) until midnight.",
-          matched_devices: [
-            { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
-          ],
-          type: "avoidance",
-          current: 5,
-          best: 9,
-          violated_today: false,
-        },
-        steady_hearth: {
-          id: "steady_hearth",
-          title: "Steady Hearth",
-          description: "Climate stayed within comfort band without rapid overrides.",
-          how_to_complete: "Keep Main Thermostat under 6 manual mode/setpoint flips today.",
-          matched_devices: [
-            { entity_id: "climate.main_thermostat", alias: "Main Thermostat", state: "heat", icon: "mdi:thermostat" },
-          ],
-          type: "avoidance",
-          current: 3,
-          best: 6,
-          violated_today: false,
-        },
-        night_watch: {
-          id: "night_watch",
-          title: "Night Watch Lockup",
-          description: "All smart locks secured before quiet hours.",
-          how_to_complete: "Secure Front Door Lock during evening watch (19:00–23:59).",
-          matched_devices: [
-            { entity_id: "lock.front_door", alias: "Front Door Lock", state: "locked", icon: "mdi:lock" },
-          ],
-          type: "habit",
-          current: 4,
-          best: 7,
-          completed_today: true,
-        },
-        morning_ritual: {
-          id: "morning_ritual",
-          title: "Morning Spark",
-          description: "Morning household activity recorded between 05:30 and 10:30.",
-          how_to_complete: "Trigger any tracked door, climate, or appliance between 05:30 and 10:30.",
-          matched_devices: [
-            { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
-            { entity_id: "sensor.kitchen_fridge_door", alias: "Kitchen Fridge", state: "closed", icon: "mdi:fridge-outline" },
-          ],
-          type: "habit",
-          current: 6,
-          best: 8,
-          completed_today: true,
-        },
-      },
-      quests: {
-        active: [
-          {
-            id: "core_first_spark",
-            source: "core",
-            title: "First Spark Check-In",
-            flavor: "Awaken the Chronicle ledger with your household's first live Spark Pulse.",
-            how_to_complete: "Tap the Spark Pulse wand in the toolbar, or trigger any tracked home device once.",
-            matched_devices: [
-              { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
-            ],
-            xp: 75,
-            rarity: "common",
-            rule: { allow_spark_pulse: true },
-            progress: { current: 0, target: 1 },
-            progress_label: "Ready · Tap Spark Pulse",
-          },
-          {
-            id: "core_portal_patrol",
-            source: "core",
-            title: "Portal Patrol",
-            flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
-            how_to_complete: "Open or close Front Door 3 times within 60 min.",
-            matched_devices: [
-              { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
-            ],
-            xp: 100,
-            rarity: "common",
-            progress: { current: 1, target: 3 },
-            progress_label: "1 / 3 events · 60 min window",
-          },
-          {
-            id: "core_bastion_lock",
-            source: "core",
-            title: "Bastion Under Lock",
-            flavor: "Keep a smart lock secured continuously for 60 minutes.",
-            how_to_complete: "Keep Front Door Lock in 'locked' state continuously for 60 min.",
-            matched_devices: [
-              { entity_id: "lock.front_door", alias: "Front Door Lock", state: "locked", icon: "mdi:lock" },
-            ],
-            xp: 150,
-            rarity: "uncommon",
-            progress: { current: 0, target: 1 },
-            progress_label: "18 / 60 min 'locked'",
-          },
-          deepClone(HC_LLM_QUEST_POOL[0]),
-        ],
-        unlocked: [
-          {
-            id: "core_three_night_watch",
-            title: "Three-Night Watch",
-            rarity: "epic",
-            xp: 250,
-            unlocked_at: "Yesterday · 22:15",
-            flavor_text:
-              "Household maintained Night Watch Lockup for 3 consecutive evenings (+250 XP).",
-          },
-          {
-            id: "core_dawn_chronicle",
-            title: "Dawn Awakens",
-            rarity: "common",
-            xp: 120,
-            unlocked_at: "Today · 07:45",
-            flavor_text:
-              "First morning stirrings recorded across the threshold (+120 XP).",
-          },
-        ],
       },
       group_chat: [
         {
-          id: "msg_fridge_01",
-          sender_type: "appliance",
-          sender_entity: "sensor.kitchen_fridge_door",
-          sender_name: "Kitchen Fridge",
-          avatar: "mdi:fridge-outline",
-          accent_color: "#38bdf8",
-          message: "Door sealed in 6 seconds flat. Exemplary cold-chain discipline today.",
-          ts: "09:12",
+          id: "welcome_chronicle",
+          thread_id: "thread_boot",
+          sender_type: "chronicle",
+          sender_entity: null,
+          sender_name: "The House",
+          sender_role: "Observant Home",
+          avatar: "mdi:home-heart",
+          accent_color: "",
+          message:
+            "My group chat is open. Ten appliances are online under my roof, and every single one has opinions.",
+          trigger_context: "House online",
+          ts: "Today",
           is_roast: false,
           dismissed: false,
         },
         {
-          id: "msg_thermo_02",
-          sender_type: "appliance",
-          sender_entity: "climate.main_thermostat",
-          sender_name: "Main Thermostat",
-          avatar: "mdi:thermostat",
-          accent_color: "#fb923c",
-          message: "Someone bumped heating to 24°C while wearing a T-shirt in December. Noted.",
-          ts: "10:28",
-          is_roast: true,
+          id: "msg_draft_1",
+          thread_id: "thread_draft_1",
+          sender_type: "entity",
+          sender_entity: "binary_sensor.patio_door",
+          sender_name: "Patio Door",
+          sender_role: "Threshold Warden",
+          avatar: "mdi:door-open",
+          accent_color: "#5e35b1",
+          message: "Swung wide open! Letting a crisp breeze roll right across the living room.",
+          trigger_context: "Patio Door → open",
+          ts: "Today",
+          is_roast: false,
           dismissed: false,
         },
         {
-          id: "msg_narrator_03",
+          id: "msg_draft_2",
+          thread_id: "thread_draft_1",
+          sender_type: "entity",
+          sender_entity: "climate.living_room",
+          sender_name: "Living Room Thermostat",
+          sender_role: "Hearth Keeper",
+          avatar: "mdi:thermostat",
+          accent_color: "#fb8c00",
+          message:
+            "Seriously?! I just got this room to 71° — close that door before my ductwork stages a walkout!",
+          trigger_context: "Patio Door → open",
+          ts: "Today",
+          is_roast: false,
+          dismissed: false,
+        },
+        {
+          id: "msg_draft_3",
+          thread_id: "thread_draft_1",
           sender_type: "chronicle",
           sender_entity: null,
-          sender_name: "Victorian Butler",
-          avatar: "mdi:book-open-page-variant-outline",
+          sender_name: "The House",
+          sender_role: "Observant Home",
+          avatar: "mdi:home-heart",
           accent_color: "",
-          message: "Good day, household. Four streaks stand unbroken and the ledger is gleaming.",
-          ts: "11:05",
+          message: "My insulation is doing its best, folks, but I cannot heat the entire backyard.",
+          trigger_context: "Patio Door → open",
+          ts: "Today",
           is_roast: false,
           dismissed: false,
         },
       ],
-      almanac_today: [deepClone(HC_ALMANAC_POOL[0])],
-      weekly_recap: null,
     };
   }
 
   reset() {
-    this._questCursor = 1;
-    this._banterCursor = 0;
-    this._almanacCursor = 1;
     this.state = this._buildInitialState();
-    this._notifySubscribers();
+    this._rollcallCursor = 0;
+    this._notify();
   }
 
-  _awardXp(amount) {
-    const house = this.state.house;
-    house.xp += Number(amount) || 0;
-    const threshold = house.level * 250;
-    while (house.xp >= house.level * 250) {
-      house.level += 1;
-    }
-    const nextCap = house.level * 250;
-    house.xp_to_next_level = Math.max(0, nextCap - house.xp);
-    house.title = HC_LEVEL_TITLES[Math.min(house.level - 1, HC_LEVEL_TITLES.length - 1)];
-    if (threshold !== nextCap) {
-      this.pushLog("Level Up", `House reached Lv. ${house.level} (${house.title})!`);
-    }
-  }
-
-  getStateForUser(_user, includeRoasts = true) {
-    const snap = deepClone(this.state);
-    if (!includeRoasts) {
-      snap.group_chat = snap.group_chat.filter((m) => !m.is_roast);
-    }
-    return snap;
-  }
-
-  subscribe(getActiveUser, callback) {
-    const entry = { getActiveUser, callback };
-    this.subscribers.add(entry);
+  subscribe(getUserFn, fn) {
+    const sub =
+      typeof fn === "function"
+        ? { getUserFn, fn }
+        : { getUserFn: () => null, fn: getUserFn };
+    this.subscribers.add(sub);
     try {
-      callback(this.getStateForUser(getActiveUser(), true));
+      sub.fn(this.getStateForUser(sub.getUserFn(), true));
     } catch (_) {}
-    return () => {
-      this.subscribers.delete(entry);
-    };
+    return () => this.subscribers.delete(sub);
   }
 
-  subscribeChat(getActiveUser, callback, includeRoasts = true) {
-    const entry = { getActiveUser, callback, includeRoasts };
-    this.chatSubscribers.add(entry);
+  subscribeChat(getUserFn, fn, includeRoasts = true) {
+    const sub =
+      typeof fn === "function"
+        ? { getUserFn, fn, includeRoasts: includeRoasts !== false }
+        : { getUserFn: () => null, fn: getUserFn, includeRoasts: true };
+    this.chatSubscribers.add(sub);
     try {
-      const snap = this.getStateForUser(getActiveUser(), includeRoasts);
-      callback({ revision: snap.revision, messages: snap.group_chat });
+      const snap = this.getStateForUser(sub.getUserFn(), sub.includeRoasts);
+      sub.fn({ revision: snap.revision, messages: snap.group_chat || [] });
     } catch (_) {}
-    return () => {
-      this.chatSubscribers.delete(entry);
-    };
+    return () => this.chatSubscribers.delete(sub);
   }
 
   _notifySubscribers() {
+    this._notify();
+  }
+
+  _notify() {
     for (const sub of this.subscribers) {
       try {
-        sub.callback(this.getStateForUser(sub.getActiveUser(), true));
+        sub.fn(this.getStateForUser(sub.getUserFn(), true));
       } catch (_) {}
     }
     for (const sub of this.chatSubscribers) {
       try {
-        const snap = this.getStateForUser(sub.getActiveUser(), sub.includeRoasts);
-        sub.callback({ revision: snap.revision, messages: snap.group_chat });
+        const snap = this.getStateForUser(sub.getUserFn(), sub.includeRoasts);
+        sub.fn({
+          revision: snap.revision,
+          messages: snap.group_chat || [],
+        });
       } catch (_) {}
     }
   }
 
   _bumpAndNotify() {
-    this.state.revision += 1;
-    this._notifySubscribers();
+    this.state.revision = Number(this.state.revision || 0) + 1;
+    this._notify();
+  }
+
+  getStateForUser(_user, includeRoasts = true) {
+    const snap = deepClone(this.state);
+    snap.group_chat = (snap.group_chat || []).filter(
+      (m) => !m.dismissed && (includeRoasts || !m.is_roast)
+    );
+    return snap;
+  }
+
+  _appendThread(triggerContext, messages) {
+    this._threadSeq += 1;
+    const threadId = `thread_sim_${this._threadSeq}`;
+    const ts = this._timeLabel();
+    const personaLabel =
+      HC_PERSONA_LABELS[this.state.house.narrator_persona] || "Observant Home";
+    for (const tpl of messages) {
+      this._msgSeq += 1;
+      this.state.group_chat.push({
+        id: `msg_${this._msgSeq}`,
+        thread_id: threadId,
+        sender_type: tpl.sender_type,
+        sender_entity: tpl.sender_entity || null,
+        sender_name: tpl.sender_name,
+        sender_role: tpl.sender_type === "chronicle" ? personaLabel : tpl.sender_role,
+        avatar: tpl.avatar || "mdi:home-heart",
+        accent_color: tpl.accent_color || "",
+        message: tpl.message,
+        trigger_context: triggerContext,
+        ts,
+        is_roast: Boolean(tpl.is_roast),
+        dismissed: false,
+      });
+    }
+    while (this.state.group_chat.length > 60) {
+      this.state.group_chat.shift();
+    }
+    return threadId;
   }
 
   setMode(mode) {
-    const clean = mode === "lite" ? "lite" : "full";
-    this.state.house.operating_mode = clean;
-    if (this.state.setup) this.state.setup.operating_mode = clean;
-    if (clean === "lite") {
-      this.state.house.narrator_persona = "home_narrator";
-      if (this.state.setup) this.state.setup.narrator_persona = "home_narrator";
-      this.state.budget.remaining = 0;
-    } else {
-      if (this.state.house.narrator_persona === "home_narrator") {
-        this.state.house.narrator_persona = "victorian_butler";
-        if (this.state.setup) this.state.setup.narrator_persona = "victorian_butler";
-      }
-      this.state.budget.remaining = Math.max(
-        0,
-        this.state.budget.daily_cap - this.state.budget.llm_calls_used
-      );
+    const next = mode === "full" ? "full" : "lite";
+    this.state.house.operating_mode = next;
+    this.state.setup.operating_mode = next;
+    if (next === "full" && !this.state.house.conversation_agent_id) {
+      this.state.house.conversation_agent_id = "conversation.ollama_llama3";
+      this.state.setup.conversation_agent_id = "conversation.ollama_llama3";
     }
-    this.pushLog("Simulator", `Operating mode -> ${clean}`);
+    this.state.budget.remaining =
+      next === "full"
+        ? Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used)
+        : 0;
+    this.pushLog("Mode", `Switched to ${next.toUpperCase()} mode`);
     this._bumpAndNotify();
   }
 
   setPersona(persona) {
-    this.state.house.narrator_persona = persona;
-    if (this.state.setup) this.state.setup.narrator_persona = persona;
-    if (persona !== "home_narrator" && persona !== "off") {
-      this.state.house.operating_mode = "full";
-      if (this.state.setup) this.state.setup.operating_mode = "full";
-      this.state.budget.remaining = Math.max(
-        0,
-        this.state.budget.daily_cap - this.state.budget.llm_calls_used
-      );
-    }
-    this.pushLog("Simulator", `Narrator persona -> ${persona}`);
+    const key = HC_PERSONA_LABELS[persona] ? persona : "observant_home";
+    this.state.house.narrator_persona = key;
+    this.state.house.narrator_label = HC_PERSONA_LABELS[key];
+    this.state.setup.narrator_persona = key;
+    this.pushLog("House Voice", `Set narrator persona -> ${HC_PERSONA_LABELS[key]}`);
     this._bumpAndNotify();
   }
 
-  simulateDoorEvent() {
-    const active = this.state.quests.active;
-    let quest = active.find((q) => q.id === "core_portal_patrol");
-    if (!quest) {
-      quest = {
-        id: "core_portal_patrol",
-        source: "core",
-        title: "Portal Patrol",
-        flavor: "Open or close household doors, windows, or gates 3 times within an hour.",
-        how_to_complete: "Open or close Front Door 3 times within 60 min.",
-        matched_devices: [
-          { entity_id: "binary_sensor.front_door", alias: "Front Door", state: "off", icon: "mdi:door-closed" },
-        ],
-        xp: 100,
-        rarity: "common",
-        progress: { current: 0, target: 3 },
-        progress_label: "0 / 3 events · 60 min window",
-      };
-      active.unshift(quest);
-    }
-    quest.progress.current += 1;
-    quest.progress_label = `${quest.progress.current} / ${quest.progress.target} events · 60 min window`;
-    if (quest.progress.current >= quest.progress.target) {
-      this.state.quests.active = active.filter((q) => q.id !== "core_portal_patrol");
-      this._awardXp(quest.xp);
-      this.state.quests.unlocked.push({
-        id: `unlock_portal_${Date.now()}`,
-        title: "Portal Patrol",
-        rarity: "common",
-        xp: quest.xp,
-        unlocked_at: `Today · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-        flavor_text: "Front Door opened & closed 3 times cleanly without lingering ajar (+100 XP).",
-      });
-      this.pushLog("Quest Unlocked", "Portal Patrol completed (+100 XP)");
-    } else {
-      this.pushLog("Sensor Event", `Front Door -> Portal Patrol (${quest.progress.current}/${quest.progress.target})`);
-    }
+  simulateDraftRivalry() {
+    this._appendThread("Patio Door → open (heating active)", [
+      {
+        sender_type: "entity",
+        sender_entity: "binary_sensor.patio_door",
+        sender_name: "Patio Door",
+        sender_role: "Threshold Warden",
+        avatar: "mdi:door-open",
+        accent_color: "#5e35b1",
+        message: "Wide open again! Somebody needed fresh air right in the middle of a heat cycle.",
+        is_roast: false,
+      },
+      {
+        sender_type: "entity",
+        sender_entity: "climate.living_room",
+        sender_name: "Living Room Thermostat",
+        sender_role: "Hearth Keeper",
+        avatar: "mdi:thermostat",
+        accent_color: "#fb8c00",
+        message: "That's 71° of lovingly crafted warmth walking right out onto the patio!",
+        is_roast: false,
+      },
+    ]);
+    this.pushLog("Rivalry", "Patio Door vs. Living Room Thermostat draft thread");
     this._bumpAndNotify();
   }
 
-  simulateMorningHabit() {
-    const s = this.state.streaks.morning_ritual;
-    s.current += 1;
-    s.best = Math.max(s.best, s.current);
-    s.completed_today = true;
-    this._awardXp(40);
-    this.pushLog("Streak +1", `Morning Spark -> ${s.current}d streak (+40 XP)`);
+  simulateLaundryHandoff() {
+    this._appendThread("Laundry Washer → cycle finished (2 W)", [
+      {
+        sender_type: "entity",
+        sender_entity: "sensor.washer_power",
+        sender_name: "Laundry Washer",
+        sender_role: "Suds Captain",
+        avatar: "mdi:washing-machine",
+        accent_color: "#00897b",
+        message: "Spin cycle victorious! Fresh towels are ready for liberation before they unionize.",
+        is_roast: false,
+      },
+      {
+        sender_type: "entity",
+        sender_entity: "sensor.dryer_power",
+        sender_name: "Laundry Dryer",
+        sender_role: "Tumble Bard",
+        avatar: "mdi:tumble-dryer",
+        accent_color: "#e65100",
+        message: "Already bracing my drum. Tell them to clean my lint trap first this time.",
+        is_roast: false,
+      },
+    ]);
+    this.pushLog("Rivalry", "Laundry Washer -> Laundry Dryer handoff thread");
     this._bumpAndNotify();
   }
 
-  simulateApplianceBanter(forceRoast = false) {
-    const pool = forceRoast
-      ? HC_BANTER_POOL.filter((m) => m.is_roast)
-      : HC_BANTER_POOL;
-    const tpl = pool[this._banterCursor % pool.length];
-    this._banterCursor += 1;
-    this._msgSeq += 1;
-    this.state.group_chat.push({
-      id: `msg_sim_${this._msgSeq}`,
-      ...deepClone(tpl),
-      ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      dismissed: false,
-    });
-    if (this.state.group_chat.length > 50) this.state.group_chat.shift();
-    this.pushLog("Group Chat", `${tpl.sender_name}${tpl.is_roast ? " (roast)" : ""}`);
+  simulatePowerSurge() {
+    this._appendThread("Whole-Home Power → 4,210 W surge", [
+      {
+        sender_type: "entity",
+        sender_entity: "sensor.home_power",
+        sender_name: "Whole-Home Power",
+        sender_role: "Grid Accountant",
+        avatar: "mdi:flash",
+        accent_color: "#f9a825",
+        message: "4,210 W on the main panel! Who is running laundry, HVAC, and dinner at once?",
+        is_roast: false,
+      },
+      {
+        sender_type: "chronicle",
+        sender_entity: null,
+        sender_name: "The House",
+        sender_role: "Observant Home",
+        avatar: "mdi:home-heart",
+        accent_color: "",
+        message: "My breakers are holding steady, though my utility meter is visibly sweating.",
+        is_roast: false,
+      },
+    ]);
+    this.pushLog("Power Surge", "Grid Accountant + The House surge audit thread");
     this._bumpAndNotify();
   }
 
-  simulateAlmanacEcho() {
-    const tpl = HC_ALMANAC_POOL[this._almanacCursor % HC_ALMANAC_POOL.length];
-    const year = Math.max(2020, 2026 - (this._almanacCursor + 1));
-    this._almanacCursor += 1;
-    this.state.almanac_today.unshift({
-      ...deepClone(tpl),
-      year,
-    });
-    this.pushLog("Almanac", `Added ${year} echo: ${tpl.highlights?.notable_event || "snapshot"}`);
+  simulateRoast() {
+    this._appendThread("Kitchen Fridge → opened 3x in 15 min", [
+      {
+        sender_type: "entity",
+        sender_entity: "binary_sensor.kitchen_fridge",
+        sender_name: "Kitchen Fridge",
+        sender_role: "Frost Keeper",
+        avatar: "mdi:fridge-outline",
+        accent_color: "#0288d1",
+        message: "Third check in fifteen minutes. Lowering your standards will not spawn new snacks.",
+        is_roast: true,
+      },
+    ]);
+    this.pushLog("Roast", "Posted playful roast message (toggle hide_roasts to filter)");
     this._bumpAndNotify();
   }
 
@@ -3056,78 +3086,57 @@ class HomeChronicleMockBackend {
       }
       const cid = String(payload.card_id || "default");
       this.state.card_settings[cid] = deepClone(payload.settings || payload);
-    } else if (action === "spark_pulse") {
-      const starter = this.state.quests.active.find((q) => q.id === "core_first_spark");
-      const xp = starter ? 75 : 15;
-      if (starter) {
-        this.state.quests.active = this.state.quests.active.filter((q) => q.id !== "core_first_spark");
-        this.state.quests.unlocked.push({
-          id: `unlock_spark_${Date.now()}`,
-          title: "First Spark Check-In",
-          rarity: "common",
-          xp: 75,
-          unlocked_at: `Today · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-          flavor_text: "Spark Pulse lit the household chronicle (+75 XP).",
-        });
-      }
-      this._awardXp(xp);
-      this.state.house.spark_pulse_ready = false;
-      this._msgSeq += 1;
-      this.state.group_chat.push({
-        id: `msg_spark_${this._msgSeq}`,
-        sender_type: "appliance",
-        sender_entity: "sensor.kitchen_fridge_door",
-        sender_name: "Kitchen Fridge",
-        avatar: "mdi:fridge-outline",
-        accent_color: "#38bdf8",
-        message: starter
-          ? "Spark Pulse received! First Spark Check-In unlocked (+75 XP) — the cast is awake."
-          : "Daily Spark Pulse logged (+15 XP). Cold-chain telemetry nominal.",
-        ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        is_roast: false,
-        dismissed: false,
-      });
-      if (this.state.group_chat.length > 50) this.state.group_chat.shift();
-      extraMeta = {
-        outcome: starter ? "quest_unlocked" : "pulse_logged",
-        xp_awarded: xp,
-        title: "First Spark Check-In",
-      };
-      this.pushLog("Spark Pulse", starter ? "Unlocked First Spark Check-In (+75 XP)" : "Logged daily pulse (+15 XP)");
-    } else if (action === "reroll_quests") {
-      const nextQuest = deepClone(HC_LLM_QUEST_POOL[this._questCursor % HC_LLM_QUEST_POOL.length]);
-      this._questCursor += 1;
-      if (this.state.house.operating_mode === "lite") {
-        nextQuest.source = "core";
-        nextQuest.how_to_complete = nextQuest.how_to_complete || nextQuest.flavor;
-        this.state.quests.active = this.state.quests.active.filter((q) => q.id !== nextQuest.id);
-        this.state.quests.active.push(nextQuest);
-        extraMeta = { mode: "lite", quest_title: nextQuest.title };
-        this.pushLog("Local Shuffle", `Dealt '${nextQuest.title}' (0 API calls)`);
-      } else {
-        if (this.state.budget.remaining <= 0) {
-          throw new Error("Daily LLM budget reached; resets at midnight.");
-        }
+    } else if (action === "prompt_banter") {
+      const tpl = HC_ROLLCALL_THREADS[this._rollcallCursor % HC_ROLLCALL_THREADS.length];
+      this._rollcallCursor += 1;
+      const mode = this.state.house.operating_mode || "lite";
+      if (mode === "full" && this.state.budget.remaining > 0) {
         this.state.budget.llm_calls_used += 1;
-        this.state.budget.remaining = Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used);
-        this.state.budget.in_priority_reserve =
-          this.state.budget.remaining <= Math.ceil(this.state.budget.daily_cap * 0.2);
-        nextQuest.how_to_complete = nextQuest.how_to_complete || nextQuest.flavor;
-        this.state.quests.active = this.state.quests.active.filter((q) => q.source !== "llm");
-        this.state.quests.active.push(nextQuest);
-        extraMeta = { mode: "full", quest_title: nextQuest.title };
-        this.pushLog("LLM Reroll", `Dealt '${nextQuest.title}' (${this.state.budget.remaining} credits left)`);
+        this.state.budget.remaining = Math.max(
+          0,
+          this.state.budget.daily_cap - this.state.budget.llm_calls_used
+        );
       }
+      const topic = String(payload.topic || "").trim();
+      const threadId = this._appendThread(topic ? `Topic · ${topic}` : tpl.trigger, tpl.messages);
+      extraMeta = {
+        posted_count: tpl.messages.length,
+        mode,
+        thread_id: threadId,
+      };
+      this.pushLog("Roll Call", `Posted ${tpl.messages.length} banter messages (${mode})`);
+    } else if (action === "dismiss_chat_message") {
+      const mid = String(payload.message_id || payload.id || "");
+      for (const msg of this.state.group_chat) {
+        if (msg.id === mid) msg.dismissed = true;
+      }
+    } else if (action === "clear_chat_history") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      this.state.group_chat = [];
+      this.pushLog("Clear Chat", "Cleared Household Group Chat history");
+    } else if (action === "suggest_cast_entities") {
+      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      extraMeta = {
+        recommended_entity_ids: HC_DEFAULT_CAST.map((m) => m.entity_id),
+        suggestions: deepClone(HC_DEFAULT_CAST),
+      };
+      this.pushLog("Auto-Suggest", `Suggested ${HC_DEFAULT_CAST.length} major household appliances`);
     } else if (action === "test_conversation_agent") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       const agentId = String(payload.conversation_agent_id || "").trim();
       if (!agentId) {
         extraMeta = { ok: false, error: "Select or enter a Conversation Agent ID first." };
+      } else if (agentId === "conversation.home_assistant") {
+        extraMeta = {
+          ok: false,
+          error:
+            "conversation.home_assistant is Home Assistant's non-LLM intent parser. Select Ollama, OpenAI, Gemini, or Anthropic for AI banter.",
+        };
       } else {
         extraMeta = {
           ok: true,
           agent_id: agentId,
-          sample: "The threshold stands calm and the ledger is ready, Your Grace.",
+          sample: "My walls are listening and the appliances are already drafting comebacks.",
         };
         this.pushLog("Agent Test", `${agentId} -> OK (simulated offline reply)`);
       }
@@ -3138,59 +3147,118 @@ class HomeChronicleMockBackend {
       if (nextMode === "full" && !nextAgent) {
         throw new Error("Select a Conversation Agent to enable Assist / Local LLM Mode.");
       }
+      if (nextMode === "full" && nextAgent === "conversation.home_assistant") {
+        throw new Error(
+          "conversation.home_assistant is a non-LLM intent pipeline; pick a generative agent or Local Banter."
+        );
+      }
+      if (typeof payload.house_name === "string" && payload.house_name.trim()) {
+        this.state.house.name = payload.house_name.trim().slice(0, 60);
+      }
       this.state.house.operating_mode = nextMode;
       this.state.house.conversation_agent_id = nextAgent;
-      if (payload.narrator_persona) {
-        this.state.house.narrator_persona = String(payload.narrator_persona);
-      } else if (nextMode === "lite") {
-        this.state.house.narrator_persona = "home_narrator";
+      const nextPersona =
+        payload.narrator_persona ||
+        (nextMode === "lite" ? "observant_home" : this.state.house.narrator_persona);
+      this.state.house.narrator_persona = String(nextPersona);
+      this.state.house.narrator_label = HC_PERSONA_LABELS[nextPersona] || String(nextPersona);
+      if ("chronicle_chime_in" in payload) {
+        this.state.house.chronicle_chime_in = Boolean(payload.chronicle_chime_in);
+        this.state.setup.chronicle_chime_in = Boolean(payload.chronicle_chime_in);
       }
-      if (this.state.setup) {
-        this.state.setup.operating_mode = nextMode;
-        this.state.setup.conversation_agent_id = nextAgent;
-        this.state.setup.narrator_persona = this.state.house.narrator_persona;
-        if ("custom_persona_prompt" in payload) {
-          this.state.setup.custom_persona_prompt = String(payload.custom_persona_prompt || "");
-        }
-        if ("auto_cast_appliances" in payload) {
-          this.state.setup.auto_cast_appliances = Boolean(payload.auto_cast_appliances);
-        }
-        if (Array.isArray(payload.tracked_entity_ids)) {
-          this.state.setup.tracked_entities = payload.tracked_entity_ids.slice();
-          for (const ent of this.state.setup.selectable_entities || []) {
-            ent.selected = payload.tracked_entity_ids.includes(ent.entity_id);
-          }
-        }
+      if ("auto_cast_appliances" in payload) {
+        this.state.setup.auto_cast_appliances = Boolean(payload.auto_cast_appliances);
+      }
+      this.state.setup.operating_mode = nextMode;
+      this.state.setup.conversation_agent_id = nextAgent;
+      this.state.setup.narrator_persona = this.state.house.narrator_persona;
+      if ("custom_persona_prompt" in payload) {
+        this.state.setup.custom_persona_prompt = String(payload.custom_persona_prompt || "");
+      }
+      const nextIds = Array.isArray(payload.tracked_entity_ids)
+        ? payload.tracked_entity_ids
+        : Array.isArray(payload.tracked_entities)
+          ? payload.tracked_entities
+          : null;
+      const aliases =
+        payload.entity_aliases && typeof payload.entity_aliases === "object"
+          ? payload.entity_aliases
+          : {};
+      const customCastInput = Array.isArray(payload.cast_members)
+        ? payload.cast_members
+        : [];
+      const customById = new Map(
+        customCastInput
+          .filter((item) => item && typeof item === "object" && item.entity_id)
+          .map((item) => [String(item.entity_id), item])
+      );
+      if (nextIds) {
+        const byId = new Map(HC_DEFAULT_CAST.map((m) => [m.entity_id, m]));
+        const trackedMap = {};
+        this.state.setup.cast_members = nextIds.map((rawId) => {
+          const eid = String(rawId || "").trim();
+          const base = byId.get(eid) || {
+            entity_id: eid,
+            name: eid.split(".")[1]?.replace(/_/g, " ") || eid,
+            role: "Household Device",
+            persona: "Observant smart-home appliance joining the group chat",
+            avatar: "mdi:home-automation",
+            accent_color: "#03a9f4",
+            state: "on",
+            live_status: "online",
+            is_active: false,
+          };
+          const custom = customById.get(eid) || {};
+          const aliasName = String(aliases[eid] || "").trim();
+          const resolvedName = String(custom.name || aliasName || base.name);
+          trackedMap[eid] = resolvedName;
+          return {
+            ...base,
+            name: resolvedName,
+            persona: String(custom.persona || base.persona),
+            role: String(custom.role || base.role),
+            avatar: String(custom.avatar || base.avatar),
+            accent_color: String(custom.accent_color || base.accent_color),
+          };
+        });
+        this.state.setup.tracked_entities = trackedMap;
+        this.state.setup.custom_cast_members = deepClone(customCastInput);
+        this.state.house.tracked_count = nextIds.length;
+        this.state.house.cast_count = this.state.setup.cast_members.length;
+        this.state.house.active_cast_count = this.state.setup.cast_members.filter(
+          (m) => m.is_active
+        ).length;
+      }
+      if ("daily_llm_cap" in payload) {
+        const cap = Math.max(5, Math.min(200, Number(payload.daily_llm_cap) || 40));
+        this.state.setup.daily_llm_cap = cap;
+        this.state.budget.daily_cap = cap;
+      }
+      if ("global_banter_cooldown_min" in payload) {
+        this.state.setup.global_banter_cooldown_min = Number(payload.global_banter_cooldown_min) || 15;
+      }
+      if ("per_entity_cooldown_min" in payload) {
+        this.state.setup.per_entity_cooldown_min = Number(payload.per_entity_cooldown_min) || 30;
+      }
+      if ("batch_window_sec" in payload) {
+        this.state.setup.batch_window_sec = Number(payload.batch_window_sec) || 45;
       }
       this.state.budget.remaining =
         nextMode === "full"
           ? Math.max(0, this.state.budget.daily_cap - this.state.budget.llm_calls_used)
           : 0;
-      extraMeta = { operating_mode: nextMode, conversation_agent_id: nextAgent };
-      this.pushLog("AI Setup", `Saved mode=${nextMode}, persona=${this.state.house.narrator_persona}`);
+      extraMeta = {
+        operating_mode: nextMode,
+        conversation_agent_id: nextAgent,
+        cast_count: this.state.house.cast_count,
+      };
+      this.pushLog(
+        "Cast & AI Setup",
+        `Saved mode=${nextMode}, voice=${this.state.house.narrator_persona}, cast=${this.state.house.cast_count}`
+      );
     } else if (action === "dismiss_setup_banner") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       if (this.state.setup) this.state.setup.setup_banner_dismissed = true;
-    } else if (action === "trigger_weekly_recap") {
-      const topStreak = Object.values(this.state.streaks).sort((a, b) => b.current - a.current)[0];
-      this.state.weekly_recap = {
-        generated_at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        headline: `Weekly Chronicle — Lv. ${this.state.house.level} ${this.state.house.title}`,
-        summary: `Household holds ${this.state.house.xp} XP, ${this.state.quests.unlocked.length} unlocked achievements, and a ${topStreak?.current || 0}-day '${topStreak?.title || "Morning Spark"}' streak.`,
-      };
-      this.pushLog("Weekly Recap", this.state.weekly_recap.headline);
-    } else if (action === "dismiss_quest") {
-      const qid = String(payload.quest_id || payload.id || "");
-      const target = this.state.quests.active.find((q) => q.id === qid);
-      if (target && target.source === "core" && !isAdmin) {
-        throw new Error("Core domain quests cannot be dismissed.");
-      }
-      this.state.quests.active = this.state.quests.active.filter((q) => q.id !== qid);
-    } else if (action === "dismiss_chat_message") {
-      const mid = String(payload.message_id || payload.id || "");
-      for (const msg of this.state.group_chat) {
-        if (msg.id === mid) msg.dismissed = true;
-      }
     }
 
     this._bumpAndNotify();
@@ -3572,7 +3640,12 @@ async function bootstrapSandbox() {
       devices: devicesRegistry,
       areas: areasRegistry,
       floors: floorsRegistry,
-      services: cfg.services || {},
+      services:
+        cfg.services && typeof cfg.services === "object"
+          ? cfg.services[domain]
+            ? cfg.services
+            : { [domain]: cfg.services }
+          : {},
       config: {
         latitude: 37.7749,
         longitude: -122.4194,
@@ -3918,42 +3991,40 @@ async function bootstrapSandbox() {
     const st = pyBackend.state || {};
     const house = st.house || {};
     const budget = st.budget || {};
-    const mode = house.operating_mode || "full";
-    const persona = house.narrator_persona || "victorian_butler";
-    const activeQuests = Array.isArray(st.quests?.active) ? st.quests.active : [];
-    const portalQuest = activeQuests.find((q) => q.id === "core_portal_patrol");
-    const portalProgress = portalQuest
-      ? `${portalQuest.progress?.current ?? 0}/${portalQuest.progress?.target ?? 3}`
-      : "Unlocked!";
+    const mode = house.operating_mode || "lite";
+    const persona = house.narrator_persona || "observant_home";
+    const msgCount = (st.group_chat || []).filter((m) => !m.dismissed).length;
+    const castCount = Number(house.cast_count || 0);
 
     const personas = [
-      { id: "home_narrator", label: "Home Narrator" },
-      { id: "victorian_butler", label: "Victorian Butler" },
-      { id: "ship_ai", label: "Starship AI" },
-      { id: "noir_detective", label: "Noir Detective" },
-      { id: "sarcastic_roommate", label: "Sarcastic Roommate" },
+      { id: "observant_home", label: "Observant Home" },
+      { id: "weary_foundation", label: "Weary Foundation" },
+      { id: "dignified_manor", label: "Dignified Manor" },
+      { id: "smart_chassis", label: "Smart Grid Chassis" },
+      { id: "deadpan_house", label: "Deadpan House" },
+      { id: "off", label: "Off (Paused)" },
     ];
 
     panel.innerHTML = `
       <div class="sbx-entity-box" data-hc-sim="mode">
         <div class="sbx-entity-head">
           <div>
-            <div class="sbx-entity-name">Operating Mode &amp; Narrator</div>
+            <div class="sbx-entity-name">Operating Mode &amp; House Voice</div>
             <div class="sbx-entity-id">Path A (Local) vs. Path B (Assist / LLM)</div>
           </div>
-          <span class="sbx-state-badge">Lv. ${Number(house.level || 1)} · ${Number(house.xp || 0)} XP</span>
+          <span class="sbx-state-badge">${castCount} cast</span>
         </div>
         <div class="sbx-chip-row">
           <button type="button" class="sbx-chip" data-hc-mode="lite" data-active="${mode === "lite"}">
-            Path A: Lite (Local)
+            Local Banter
           </button>
           <button type="button" class="sbx-chip" data-hc-mode="full" data-active="${mode === "full"}">
-            Path B: Full (LLM · ${Number(budget.remaining ?? 0)}/${Number(budget.daily_cap ?? 20)})
+            Assist / LLM (${Number(budget.remaining ?? 0)}/${Number(budget.daily_cap ?? 40)})
           </button>
         </div>
         <div class="sbx-field-row">
-          <span>Narrator Persona</span>
-          <select class="sbx-select" data-hc-persona aria-label="Simulated Narrator Persona">
+          <span>House Voice</span>
+          <select class="sbx-select" data-hc-persona aria-label="Simulated House Voice">
             ${personas
               .map(
                 (p) =>
@@ -3964,41 +4035,26 @@ async function bootstrapSandbox() {
         </div>
       </div>
 
-      <div class="sbx-entity-box" data-hc-sim="sensors">
+      <div class="sbx-entity-box" data-hc-sim="events">
         <div class="sbx-entity-head">
           <div>
-            <div class="sbx-entity-name">Household Sensor Events</div>
-            <div class="sbx-entity-id">Shadow Observer deterministic triggers</div>
+            <div class="sbx-entity-name">Simulate Appliance Events</div>
+            <div class="sbx-entity-id">Trigger multi-turn household rivalries</div>
           </div>
-          <span class="sbx-state-badge">${escapeSandboxHtml(portalProgress)}</span>
+          <span class="sbx-state-badge">${msgCount} msgs</span>
         </div>
         <div class="sbx-chip-row">
-          <button type="button" class="sbx-btn" data-hc-act="door-event">
-            Open Front Door (+Quest)
+          <button type="button" class="sbx-btn" data-hc-act="draft-rivalry">
+            Open Patio Door (Draft Rivalry)
           </button>
-          <button type="button" class="sbx-btn" data-hc-act="morning-habit">
-            Morning Routine (+Streak)
+          <button type="button" class="sbx-btn" data-hc-act="laundry-handoff">
+            Finish Washer (Dryer Groan)
           </button>
-        </div>
-      </div>
-
-      <div class="sbx-entity-box" data-hc-sim="chat-almanac">
-        <div class="sbx-entity-head">
-          <div>
-            <div class="sbx-entity-name">Appliance Chat &amp; Almanac</div>
-            <div class="sbx-entity-id">Test roast filter, dismiss &amp; yearly echoes</div>
-          </div>
-          <span class="sbx-state-badge">${(st.group_chat || []).filter((m) => !m.dismissed).length} msgs</span>
-        </div>
-        <div class="sbx-chip-row">
-          <button type="button" class="sbx-btn" data-hc-act="banter">
-            Send Appliance Banter
+          <button type="button" class="sbx-btn" data-hc-act="power-surge">
+            Spike Home Power (4.2 kW)
           </button>
           <button type="button" class="sbx-btn" data-hc-act="roast">
-            Send Roast Message
-          </button>
-          <button type="button" class="sbx-btn" data-hc-act="almanac-echo">
-            Add On This Day Echo
+            Send Playful Roast
           </button>
         </div>
       </div>
@@ -4006,15 +4062,14 @@ async function bootstrapSandbox() {
       <div class="sbx-entity-box" data-hc-sim="actions">
         <div class="sbx-entity-head">
           <div>
-            <div class="sbx-entity-name">Integration Actions</div>
-            <div class="sbx-entity-id">home_chronicle.* services</div>
+            <div class="sbx-entity-name">Integration Services</div>
+            <div class="sbx-entity-id">home_chronicle.* actions</div>
           </div>
           <span class="sbx-state-badge">rev ${Number(st.revision || 1)}</span>
         </div>
         <div class="sbx-chip-row">
-          <button type="button" class="sbx-chip" data-hc-act="spark-pulse">Spark Pulse Check-In</button>
-          <button type="button" class="sbx-chip" data-hc-act="reroll">Shuffle / Reroll Quests</button>
-          <button type="button" class="sbx-chip" data-hc-act="recap">Generate Weekly Recap</button>
+          <button type="button" class="sbx-chip" data-hc-act="prompt-banter">Prompt Roll Call</button>
+          <button type="button" class="sbx-chip" data-hc-act="clear-chat">Clear Chat History</button>
         </div>
       </div>
     `;
@@ -4033,54 +4088,42 @@ async function bootstrapSandbox() {
       renderBackendInspector();
     });
 
-    panel.querySelector('[data-hc-act="door-event"]')?.addEventListener("click", () => {
-      pyBackend.simulateDoorEvent();
+    panel.querySelector('[data-hc-act="draft-rivalry"]')?.addEventListener("click", () => {
+      pyBackend.simulateDraftRivalry();
       renderEntitiesPanel();
       renderBackendInspector();
     });
 
-    panel.querySelector('[data-hc-act="morning-habit"]')?.addEventListener("click", () => {
-      pyBackend.simulateMorningHabit();
+    panel.querySelector('[data-hc-act="laundry-handoff"]')?.addEventListener("click", () => {
+      pyBackend.simulateLaundryHandoff();
       renderEntitiesPanel();
       renderBackendInspector();
     });
 
-    panel.querySelector('[data-hc-act="banter"]')?.addEventListener("click", () => {
-      pyBackend.simulateApplianceBanter(false);
+    panel.querySelector('[data-hc-act="power-surge"]')?.addEventListener("click", () => {
+      pyBackend.simulatePowerSurge();
       renderEntitiesPanel();
       renderBackendInspector();
     });
 
     panel.querySelector('[data-hc-act="roast"]')?.addEventListener("click", () => {
-      pyBackend.simulateApplianceBanter(true);
+      pyBackend.simulateRoast();
       renderEntitiesPanel();
       renderBackendInspector();
     });
 
-    panel.querySelector('[data-hc-act="almanac-echo"]')?.addEventListener("click", () => {
-      pyBackend.simulateAlmanacEcho();
+    panel.querySelector('[data-hc-act="prompt-banter"]')?.addEventListener("click", () => {
+      pyBackend.mutate(getActiveUser(), "prompt_banter", {});
       renderEntitiesPanel();
       renderBackendInspector();
     });
 
-    panel.querySelector('[data-hc-act="spark-pulse"]')?.addEventListener("click", () => {
-      pyBackend.mutate(getActiveUser(), "spark_pulse", {});
-      renderEntitiesPanel();
-      renderBackendInspector();
-    });
-
-    panel.querySelector('[data-hc-act="reroll"]')?.addEventListener("click", () => {
+    panel.querySelector('[data-hc-act="clear-chat"]')?.addEventListener("click", () => {
       try {
-        pyBackend.mutate(getActiveUser(), "reroll_quests", {});
+        pyBackend.mutate(getActiveUser(), "clear_chat_history", {});
       } catch (err) {
         pushLog("Guard", String(err?.message || err));
       }
-      renderEntitiesPanel();
-      renderBackendInspector();
-    });
-
-    panel.querySelector('[data-hc-act="recap"]')?.addEventListener("click", () => {
-      pyBackend.mutate(getActiveUser(), "trigger_weekly_recap", {});
       renderEntitiesPanel();
       renderBackendInspector();
     });
@@ -4092,7 +4135,11 @@ async function bootstrapSandbox() {
     const activeCfg = activeCardConfigs[activeCardTag] || {};
 
     if (isIntegration && pyBackend) {
-      const domainSvcs = Object.keys(cfg.services?.[domain] || {});
+      const domainSvcsMap =
+        cfg.services && typeof cfg.services === "object"
+          ? cfg.services[domain] || cfg.services
+          : {};
+      const domainSvcs = Object.keys(domainSvcsMap);
       const wsCmds = cfg.ws_commands || [`${domain}/get_state`, `${domain}/subscribe`, `${domain}/mutate`];
       panel.innerHTML = `
         <div class="sbx-entity-box">

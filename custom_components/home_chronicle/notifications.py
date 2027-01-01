@@ -49,7 +49,6 @@ def is_quiet_hours_active(
 ) -> bool:
     """Return True if `now` falls inside the configured `[start, end)` Quiet Hours window."""
     current = (now or dt_util.now()).time()
-    # Compare at minute granularity so HH:MM boundaries behave deterministically
     cur_hm = dt_time(hour=current.hour, minute=current.minute)
     start_hm = parse_hhmm(quiet_start_str, DEFAULT_QUIET_HOURS_START)
     end_hm = parse_hhmm(quiet_end_str, DEFAULT_QUIET_HOURS_END)
@@ -58,7 +57,6 @@ def is_quiet_hours_active(
         return False
     if start_hm < end_hm:
         return start_hm <= cur_hm < end_hm
-    # Wraps across midnight (e.g. 22:00 -> 07:30)
     return cur_hm >= start_hm or cur_hm < end_hm
 
 
@@ -132,7 +130,11 @@ def get_non_roastable_person_tokens(
     for ent_id, tier in privacy_map.items():
         if not ent_id.startswith("person."):
             continue
-        effective_tier = tier if tier in {PRIVACY_ROAST_ME, PRIVACY_DASHBOARD_ONLY, PRIVACY_GHOST} else PRIVACY_DASHBOARD_ONLY
+        effective_tier = (
+            tier
+            if tier in {PRIVACY_ROAST_ME, PRIVACY_DASHBOARD_ONLY, PRIVACY_GHOST}
+            else PRIVACY_DASHBOARD_ONLY
+        )
         if effective_tier not in blocked_tiers:
             continue
         tokens.add(ent_id.lower())
@@ -159,11 +161,11 @@ class NotificationGatekeeper:
         config: dict[str, Any],
         *,
         notifications_enabled: bool,
-        is_rare_unlock: bool = True,
+        allow_push: bool = False,
         now: datetime | None = None,
     ) -> bool:
         """Return True only when a push/TTS notification is permitted to fire."""
-        if not notifications_enabled:
+        if not notifications_enabled or not allow_push:
             return False
 
         persona = str(config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
@@ -172,10 +174,6 @@ class NotificationGatekeeper:
 
         notify_target = str(config.get(CONF_NOTIFY_TARGET) or "").strip()
         if not notify_target:
-            return False
-
-        # Pull-first policy: casual remarks never push to phones/TTS
-        if not is_rare_unlock:
             return False
 
         if is_quiet_hours_active(
@@ -200,14 +198,14 @@ class NotificationGatekeeper:
         notifications_enabled: bool,
         title: str,
         message: str,
-        is_rare_unlock: bool = True,
+        allow_push: bool = False,
         now: datetime | None = None,
     ) -> bool:
-        """Send a rare push notification through `notify.<target>` if allowed by all guardrails."""
+        """Send an explicit notification through `notify.<target>` if allowed by all guardrails."""
         if not self.should_send_push(
             config,
             notifications_enabled=notifications_enabled,
-            is_rare_unlock=is_rare_unlock,
+            allow_push=allow_push,
             now=now,
         ):
             return False

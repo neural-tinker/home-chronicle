@@ -1,4 +1,4 @@
-"""Event entity `event.home_chronicle_lore_triggered` for user automations."""
+"""Event entity `event.home_chronicle_lore_triggered` for group-chat automations."""
 
 from __future__ import annotations
 
@@ -30,26 +30,26 @@ async def async_setup_entry(
 
 
 class HomeChronicleLoreEventEntity(EventEntity):
-    """Emit structured `achievement_unlocked`, `anomaly_remark`, and `on_this_day` events."""
+    """Emit structured `banter_thread` and `house_remark` events."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_event_types = LORE_EVENT_TYPES
-    _attr_icon = "mdi:auto-stories"
+    _attr_icon = "mdi:forum-outline"
 
     def __init__(
         self, engine: HomeChronicleEngine, entry: ConfigEntry | None = None
     ) -> None:
-        """Initialize the lore event entity."""
+        """Initialize the group-chat event entity."""
         self._engine = engine
         self._unsub: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{DOMAIN}_lore_triggered"
-        self._attr_name = "Lore Triggered"
+        self._attr_name = "Banter Triggered"
         self._attr_device_info = build_chronicle_device_info(entry)
         self.entity_id = f"event.{DOMAIN}_lore_triggered"
 
     async def async_added_to_hass(self) -> None:
-        """Attach lore emission callback to `HomeChronicleEngine`."""
+        """Attach event emission callback to `HomeChronicleEngine`."""
         self._unsub = self._engine.async_subscribe_lore_events(self._on_lore_event)
 
     async def async_will_remove_from_hass(self) -> None:

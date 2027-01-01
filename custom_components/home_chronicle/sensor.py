@@ -1,4 +1,4 @@
-"""Core HomeChronicle sensors (`house_level`, `latest_unlock`, `llm_budget_remaining`)."""
+"""HomeChronicle LLM budget sensor (`sensor.home_chronicle_llm_budget_remaining`)."""
 
 from __future__ import annotations
 
@@ -18,15 +18,14 @@ from .const import (
     CONF_OPERATING_MODE,
     CONF_QUIET_HOURS_END,
     CONF_QUIET_HOURS_START,
+    CONF_TRACKED_ENTITIES,
     DEFAULT_DAILY_LLM_CAP,
     DEFAULT_OPERATING_MODE,
     DEFAULT_QUIET_HOURS_END,
     DEFAULT_QUIET_HOURS_START,
     DOMAIN,
     MODE_FULL,
-    PRIORITY_RESERVE_RATIO,
     VERSION,
-    compute_level_from_xp,
 )
 from .notifications import is_quiet_hours_active
 from .storage import HomeChronicleStoreManager
@@ -41,7 +40,7 @@ def build_chronicle_device_info(entry: ConfigEntry | None = None) -> DeviceInfo:
         identifiers={(DOMAIN, ident)},
         name=CARD_TITLE,
         manufacturer="Neural Tinker",
-        model="Household RPG & Lore Observer",
+        model="Household Appliance Group Chat",
         sw_version=VERSION,
         entry_type=DeviceEntryType.SERVICE,
     )
@@ -57,38 +56,26 @@ async def async_setup_entry(
     store: HomeChronicleStoreManager = (
         runtime.manager if runtime is not None else hass.data[DOMAIN]["manager"]
     )
-    async_add_entities(
-        [
-            HomeChronicleHouseLevelSensor(entry, store),
-            HomeChronicleLatestUnlockSensor(entry, store),
-            HomeChronicleLlmBudgetSensor(entry, store),
-        ]
-    )
+    async_add_entities([HomeChronicleLlmBudgetSensor(entry, store)])
 
 
-class _BaseHomeChronicleSensor(SensorEntity):
-    """Shared base class subscribing to `HomeChronicleStoreManager` updates."""
+class HomeChronicleLlmBudgetSensor(SensorEntity):
+    """Expose remaining daily LLM banter calls and Quiet Hours status."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:lightning-bolt-outline"
 
-    def __init__(
-        self,
-        entry: ConfigEntry,
-        store: HomeChronicleStoreManager,
-        object_key: str,
-        friendly_name: str,
-        icon: str,
-    ) -> None:
-        """Initialize base sensor metadata."""
+    def __init__(self, entry: ConfigEntry, store: HomeChronicleStoreManager) -> None:
+        """Initialize `sensor.home_chronicle_llm_budget_remaining`."""
         self._entry = entry
         self._store = store
         self._unsub: CALLBACK_TYPE | None = None
-        self._attr_unique_id = f"{DOMAIN}_{object_key}"
-        self._attr_name = friendly_name
-        self._attr_icon = icon
+        self._attr_unique_id = f"{DOMAIN}_llm_budget_remaining"
+        self._attr_name = "LLM Budget Remaining"
         self._attr_device_info = build_chronicle_device_info(entry)
-        self.entity_id = f"sensor.{DOMAIN}_{object_key}"
+        self.entity_id = f"sensor.{DOMAIN}_llm_budget_remaining"
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to real-time store updates."""
@@ -104,102 +91,7 @@ class _BaseHomeChronicleSensor(SensorEntity):
     def _handle_store_update(self) -> None:
         self.async_write_ha_state()
 
-
-class HomeChronicleHouseLevelSensor(_BaseHomeChronicleSensor):
-    """Expose current integer House Level, XP progress, title, and active streaks."""
-
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, entry: ConfigEntry, store: HomeChronicleStoreManager) -> None:
-        """Initialize `sensor.home_chronicle_house_level`."""
-        super().__init__(
-            entry,
-            store,
-            "house_level",
-            "House Level",
-            "mdi:shield-crown-outline",
-        )
-
-    @property
-    def native_value(self) -> int:
-        """Return integer house level."""
-        xp = int(self._store.data["house"].get("xp") or 0)
-        level, _, _ = compute_level_from_xp(xp)
-        return level
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return XP, XP-to-next-level, title, and active streaks summary."""
-        xp = int(self._store.data["house"].get("xp") or 0)
-        _, xp_to_next, house_title = compute_level_from_xp(xp)
-        streaks = self._store.data.get("streaks", {})
-        summary = [
-            f"{s.get('title', sid)}: {int(s.get('current') or 0)}d"
-            for sid, s in streaks.items()
-            if isinstance(s, dict) and int(s.get("current") or 0) > 0
-        ]
-        return {
-            "xp": xp,
-            "xp_to_next_level": xp_to_next,
-            "title": house_title,
-            "active_streaks_summary": summary,
-        }
-
-
-class HomeChronicleLatestUnlockSensor(_BaseHomeChronicleSensor):
-    """Expose most recently unlocked achievement title and lore attributes."""
-
-    def __init__(self, entry: ConfigEntry, store: HomeChronicleStoreManager) -> None:
-        """Initialize `sensor.home_chronicle_latest_unlock`."""
-        super().__init__(
-            entry,
-            store,
-            "latest_unlock",
-            "Latest Unlock",
-            "mdi:trophy-award",
-        )
-
-    def _latest(self) -> dict[str, Any] | None:
-        unlocked = self._store.data["quests"].get("unlocked") or []
-        return unlocked[-1] if unlocked else None
-
-    @property
-    def native_value(self) -> str:
-        """Return latest achievement title or `'Awaiting First Chronicle'`."""
-        latest = self._latest()
-        if latest and latest.get("title"):
-            return str(latest["title"])
-        return "Awaiting First Chronicle"
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return structured metadata for the latest unlock."""
-        latest = self._latest() or {}
-        return {
-            "description": str(latest.get("description") or ""),
-            "rarity": str(latest.get("rarity") or "none"),
-            "xp": int(latest.get("xp") or 0),
-            "unlocked_at": latest.get("unlocked_at"),
-            "flavor_text": str(latest.get("flavor_text") or ""),
-        }
-
-
-class HomeChronicleLlmBudgetSensor(_BaseHomeChronicleSensor):
-    """Expose remaining daily LLM budget credits and priority reserve status."""
-
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, entry: ConfigEntry, store: HomeChronicleStoreManager) -> None:
-        """Initialize `sensor.home_chronicle_llm_budget_remaining`."""
-        super().__init__(
-            entry,
-            store,
-            "llm_budget_remaining",
-            "LLM Budget Remaining",
-            "mdi:lightning-bolt-outline",
-        )
-
-    def _budget_snapshot(self) -> tuple[int, int, int, bool, bool, str]:
+    def _budget_snapshot(self) -> tuple[int, int, int, bool, str, int]:
         cfg = merge_entry_config(self._entry)
         mode = str(cfg.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
         daily_cap = int(cfg.get(CONF_DAILY_LLM_CAP) or DEFAULT_DAILY_LLM_CAP)
@@ -211,12 +103,13 @@ class HomeChronicleLlmBudgetSensor(_BaseHomeChronicleSensor):
             else 0
         )
         remaining = max(0, daily_cap - used) if mode == MODE_FULL else 0
-        in_reserve = mode == MODE_FULL and used >= int(daily_cap * PRIORITY_RESERVE_RATIO)
         quiet_active = is_quiet_hours_active(
             str(cfg.get(CONF_QUIET_HOURS_START) or DEFAULT_QUIET_HOURS_START),
             str(cfg.get(CONF_QUIET_HOURS_END) or DEFAULT_QUIET_HOURS_END),
         )
-        return remaining, daily_cap, used, in_reserve, quiet_active, mode
+        tracked = cfg.get(CONF_TRACKED_ENTITIES)
+        cast_count = len(tracked) if isinstance(tracked, dict) else 0
+        return remaining, daily_cap, used, quiet_active, mode, cast_count
 
     @property
     def native_value(self) -> int:
@@ -226,12 +119,12 @@ class HomeChronicleLlmBudgetSensor(_BaseHomeChronicleSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return quota breakdown, 80/20 reserve status, and Quiet Hours flag."""
-        _, daily_cap, used, in_reserve, quiet_active, mode = self._budget_snapshot()
+        """Return quota breakdown, cast size, and Quiet Hours flag."""
+        _, daily_cap, used, quiet_active, mode, cast_count = self._budget_snapshot()
         return {
             "operating_mode": mode,
             "daily_cap": daily_cap if mode == MODE_FULL else 0,
             "calls_used": used,
-            "in_priority_reserve": in_reserve,
+            "cast_count": cast_count,
             "quiet_hours_active": quiet_active,
         }

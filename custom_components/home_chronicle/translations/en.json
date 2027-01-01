@@ -2,45 +2,43 @@
   "config": {
     "step": {
       "user": {
-        "title": "HomeChronicle Mode and AI Setup",
-        "description": "Start right away with Built-in Local Storyteller (no external AI needed — includes local Spark Quests, streaks, and appliance quips), or pick an Assist / Local LLM agent (such as Ollama, OpenAI, or Gemini added under Settings, Devices and Services). You can switch or connect an LLM later anytime directly from the HomeChronicle card.",
+        "title": "HomeChronicle Household Group Chat",
+        "description": "Turn your major household appliances into an opinionated group chat moderated by your house itself. Start right away with Built-in Local Banter (no AI needed), or connect an Assist / Local LLM agent (such as Ollama, OpenAI, or Gemini). You can adjust your cast and AI engine anytime directly from the HomeChronicle card.",
         "data": {
-          "house_name": "Household Name",
-          "operating_mode": "Storyteller Engine",
+          "house_name": "Household Name (Narrator Display Name)",
+          "operating_mode": "Banter Engine",
           "conversation_agent_id": "Assist or Local LLM Conversation Agent (Full Mode only)"
         },
         "data_description": {
-          "operating_mode": "Built-in Local runs 100 percent offline with zero API calls. Assist or Local LLM Mode connects an Ollama or Home Assistant Assist conversation agent for dynamic AI banter and custom quests.",
-          "conversation_agent_id": "To use a local LLM like Ollama: first add the Ollama integration in Home Assistant Settings, Devices and Services, then select it here."
+          "operating_mode": "Built-in Local Banter runs 100 percent offline with zero API calls. Assist or Local LLM Group Chat connects an Ollama or LLM-backed Assist agent for multi-appliance arguments and comebacks.",
+          "conversation_agent_id": "Pick an LLM-backed agent (such as Ollama, OpenAI, Gemini, or Anthropic added under Settings, Devices and Services) rather than the non-LLM intent matcher."
+        }
+      },
+      "entities": {
+        "title": "Choose Your Group Chat Personalities (10 to 20 Recommended)",
+        "description": "We pre-selected {discovered_count} major appliances and entryways detected in your home. Add or remove entities below so roughly 10 to 20 household personalities share the group chat.",
+        "data": {
+          "tracked_entities": "Group Chat Appliance Personalities"
         }
       },
       "persona": {
-        "title": "Narrator Voice and Quiet Hours",
-        "description": "Choose your narrator personality, set a Quiet Hours window that mutes push notifications overnight, and optionally pick a notify service.",
+        "title": "House Voice, Quiet Hours and Household Privacy",
+        "description": "Choose how your house itself speaks when moderating the group chat, set overnight Quiet Hours, and choose privacy guardrails for each discovered person entity.",
         "data": {
-          "narrator_persona": "Narrator Persona",
-          "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
+          "narrator_persona": "House Narrator Voice",
+          "chronicle_chime_in": "Allow The House Itself to Chime In on Appliance Threads",
+          "custom_persona_prompt": "Custom House Voice Prompt (max 350 characters)",
           "quiet_hours_start": "Quiet Hours Start (HH:MM)",
           "quiet_hours_end": "Quiet Hours End (HH:MM)",
           "notify_target": "Optional Notify Service (leave blank for Dashboard Only)"
         }
-      },
-      "entities": {
-        "title": "Smart Device Selection",
-        "description": "Review the auto-discovered household devices that power your Spark Quests, streaks, and appliance cast. HomeChronicle listens strictly to your approved list.",
-        "data": {
-          "tracked_entities": "Tracked Household Devices"
-        }
-      },
-      "roster": {
-        "title": "Household Roster and Privacy",
-        "description": "Choose a privacy guardrail for each discovered person entity. Everyone defaults to Dashboard Only unless they explicitly opt into playful banter."
       }
     },
     "error": {
-      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Storyteller.",
+      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Banter.",
+      "non_generative_agent": "That agent is Home Assistant's non-LLM intent matcher. Pick an LLM-backed Assist pipeline or Ollama / OpenAI / Gemini conversation agent.",
       "cannot_connect_agent": "Could not reach the selected Conversation Agent within 5 seconds. Confirm the agent integration (for example Ollama) is running.",
-      "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
+      "prompt_too_long": "Custom House Voice prompt must be 350 characters or fewer.",
       "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00)."
     },
     "abort": {
@@ -50,79 +48,68 @@
   "options": {
     "step": {
       "init": {
-        "title": "HomeChronicle Settings",
-        "description": "Connect a Local LLM (Ollama) or Home Assistant Assist agent, adjust tracked devices, or customize your appliance cast.",
+        "title": "HomeChronicle Group Chat Settings",
+        "description": "Manage your 10 to 20 appliance personalities, connect an Assist or Local LLM agent, or tune banter frequency.",
         "menu_options": {
-          "ai_setup": "Local and Assist LLM Setup",
-          "entities_aliases": "Manage Tracked Devices and Lore Aliases",
-          "cast_personas": "Appliance Cast and Auto-Cast Personas",
-          "narrator_privacy": "Quiet Hours, Notifications and Household Privacy",
-          "rate_limits": "LLM Budget Cap and Cooldowns"
+          "cast_entities": "Group Chat Personalities (10 to 20 Entities)",
+          "ai_setup": "Assist / Local LLM Engine and House Voice",
+          "privacy_quiet_hours": "Quiet Hours, Notifications and Household Privacy",
+          "rate_limits": "Banter Pacing, Batch Window and Daily LLM Cap"
+        }
+      },
+      "cast_entities": {
+        "title": "Group Chat Personalities (10 to 20 Recommended)",
+        "description": "Select the major household appliances, thermostats, doors, and fixtures that participate in the group chat. Auto-Cast automatically assigns roles and rivalries, or you can customize nicknames and personality traits one per line.",
+        "data": {
+          "tracked_entities": "Group Chat Entities",
+          "reset_to_auto_discovered": "Re-Run Smart Auto-Discovery (Replace list with top detected appliances)",
+          "auto_cast_appliances": "Automatically Assign Built-in Appliance Archetypes and Icons",
+          "chronicle_chime_in": "Allow The House Itself to Chime In as Group Chat Moderator",
+          "cast_overrides_text": "Optional Nickname and Personality Overrides (entity_id: Nickname | Personality)"
+        },
+        "data_description": {
+          "cast_overrides_text": "Optional one-per-line overrides, for example binary_sensor.beer_fridge: Garage Fridge | Judges anyone grabbing a soda after 10 PM."
         }
       },
       "ai_setup": {
-        "title": "Local and Assist LLM Setup",
-        "description": "How to connect a Local LLM or Assist agent: 1) In Home Assistant Settings, Devices and Services, add Ollama (local LLM) or an AI conversation integration such as OpenAI or Google Gemini. 2) Switch Storyteller Engine below to Assist or Local LLM Mode and pick that agent from the Conversation Agent dropdown. Or keep Built-in Local Storyteller for zero-API local quests and appliance quips.",
+        "title": "Assist / Local LLM Engine and House Voice",
+        "description": "Connect an Ollama local LLM or LLM-backed Home Assistant Assist agent for multi-appliance group banter, and choose the first-person personality of your house itself.",
         "data": {
-          "operating_mode": "Storyteller Engine",
+          "house_name": "Household Name (Narrator Display Name)",
+          "operating_mode": "Banter Engine",
           "conversation_agent_id": "Assist or Local LLM Conversation Agent",
-          "narrator_persona": "Narrator Persona",
-          "custom_persona_prompt": "Custom Persona Prompt (used when Custom Persona is selected)",
-          "auto_cast_appliances": "Automatically Cast Tracked Appliances with Built-in Personas"
-        },
-        "data_description": {
-          "conversation_agent_id": "Pick your Ollama, LocalAI, OpenAI, Gemini, or Home Assistant Assist conversation agent.",
-          "auto_cast_appliances": "Automatically gives tracked doors, locks, thermostats, fridges, lights, and appliances playful nicknames and icons without writing JSON."
+          "narrator_persona": "House Narrator Voice",
+          "custom_persona_prompt": "Custom House Voice Prompt (used when Custom House Voice is selected)"
         }
       },
-      "entities_aliases": {
-        "title": "Tracked Devices and Lore Aliases",
-        "description": "Select which devices count toward Spark Quests and streaks, and optionally assign friendly nicknames (one entity_id: Friendly Name per line).",
+      "privacy_quiet_hours": {
+        "title": "Quiet Hours, Notifications and Household Privacy",
+        "description": "Adjust overnight Quiet Hours, optional push notify target, and per-person privacy guardrails (everyone defaults to Dashboard Only unless opted into playful banter).",
         "data": {
-          "tracked_entities": "Tracked Devices",
-          "aliases_text": "Friendly Nicknames (entity_id: Friendly Name)"
-        }
-      },
-      "cast_personas": {
-        "title": "Appliance Cast and Group Chat Personas",
-        "description": "When Auto-Cast is enabled, HomeChronicle automatically casts your tracked appliances with matching icons and personalities. Advanced users can optionally override up to 10 cast entries as a JSON array.",
-        "data": {
-          "auto_cast_appliances": "Automatically Cast Tracked Appliances",
-          "chronicle_chime_in": "Allow Home Narrator to Chime In on House Chat Threads",
-          "cast_members_json": "Optional Custom Cast Overrides JSON (leave blank to use Auto-Cast)"
-        }
-      },
-      "narrator_privacy": {
-        "title": "Narrator Voice, Quiet Hours and Household Privacy",
-        "description": "Adjust operating mode, narrator voice, overnight quiet hours, optional push notify service, and person privacy tiers.",
-        "data": {
-          "operating_mode": "Storyteller Engine",
-          "conversation_agent_id": "Assist or Local LLM Conversation Agent",
-          "narrator_persona": "Narrator Persona",
-          "custom_persona_prompt": "Custom Persona Prompt (max 350 characters)",
           "quiet_hours_start": "Quiet Hours Start (HH:MM)",
           "quiet_hours_end": "Quiet Hours End (HH:MM)",
           "notify_target": "Optional Notify Service"
         }
       },
       "rate_limits": {
-        "title": "LLM Rate Limits and Quotas",
-        "description": "Tune the 4-layer LLM budget governor, 80/20 priority reserve for achievements and recaps, event batching window, and timeout fallback.",
+        "title": "Banter Pacing and Daily LLM Cap",
+        "description": "Control how frequently appliances chime in, how long events batch into a single group-chat scene, and the daily LLM call cap (100 percent dedicated to group chat).",
         "data": {
-          "daily_llm_cap": "Daily LLM Call Cap (5-100)",
+          "daily_llm_cap": "Daily LLM Call Cap (5-200)",
           "global_banter_cooldown_min": "Global Banter Cooldown (minutes)",
-          "per_entity_cooldown_min": "Per-Device Banter Cooldown (minutes)",
-          "batch_window_sec": "Event Batching Window (seconds)",
+          "per_entity_cooldown_min": "Per-Appliance Cooldown (minutes, bypassed on 3x repeat bursts)",
+          "batch_window_sec": "Scene Event Batching Window (seconds)",
           "llm_timeout_sec": "LLM Request Timeout (seconds)"
         }
       }
     },
     "error": {
-      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Storyteller.",
+      "agent_required": "Select a Conversation Agent when Assist or Local LLM Mode is enabled, or switch to Built-in Local Banter.",
+      "non_generative_agent": "That agent is Home Assistant's non-LLM intent matcher. Pick an LLM-backed Assist pipeline or Ollama / OpenAI / Gemini conversation agent.",
       "cannot_connect_agent": "Could not reach the selected Conversation Agent within 5 seconds. Confirm the agent integration (for example Ollama) is running.",
-      "prompt_too_long": "Custom persona prompt must be 350 characters or fewer.",
+      "prompt_too_long": "Custom House Voice prompt must be 350 characters or fewer.",
       "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00).",
-      "invalid_cast_json": "Enter a valid JSON array of cast member objects, or leave blank to use Auto-Cast."
+      "invalid_cast_format": "Enter one entity_id: Nickname | Personality override per line (or leave blank for Auto-Cast)."
     }
   }
 }

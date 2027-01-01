@@ -1,21 +1,17 @@
-dismiss_quest:
-  name: "Dismiss Quest"
-  description: "Remove an active LLM-generated quest from HomeChronicle."
+prompt_banter:
+  name: "Prompt Household Banter"
+  description: "Trigger an immediate household group-chat exchange across active appliances and The House."
   fields:
-    quest_id:
-      name: "Quest ID"
-      description: "Identifier of the active LLM quest to dismiss."
-      required: true
-      example: "llm_a1b2c3d4"
+    topic:
+      name: "Optional Topic"
+      description: "Optional prompt or household situation for the appliances to argue about."
+      required: false
+      example: "Why is the kitchen so warm right now?"
       selector:
         text: {}
-reroll_quests:
-  name: "Shuffle or Reroll Quests"
-  description: "Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode."
-  fields: {}
 dismiss_chat_message:
   name: "Dismiss Chat Message"
-  description: "Mark an Appliance Group Chat message as dismissed."
+  description: "Hide a single message from the Household Group Chat feed."
   fields:
     message_id:
       name: "Message ID"
@@ -24,11 +20,7 @@ dismiss_chat_message:
       example: "msg_9f8e7d6c5b"
       selector:
         text: {}
-trigger_weekly_recap:
-  name: "Trigger Weekly Recap"
-  description: "Generate a structured Household RPG Recap summary."
-  fields: {}
-spark_pulse:
-  name: "Trigger Spark Pulse Check-In"
-  description: "Complete the First Spark starter quest or log a live household appliance pulse check-in."
+clear_chat_history:
+  name: "Clear Chat History"
+  description: "Clear the Household Group Chat ring buffer and post a fresh welcome message."
   fields: {}

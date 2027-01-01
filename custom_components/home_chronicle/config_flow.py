@@ -1,4 +1,4 @@
-"""4-step initial Config Flow and menu-driven Options Flow for HomeChronicle."""
+"""3-step initial Config Flow and menu-driven Options Flow for HomeChronicle Group Chat."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, selector
+from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import (
@@ -68,8 +68,8 @@ from .const import (
     MODE_FULL,
     MODE_LITE,
     OPERATING_MODES,
-    PERSONA_HOME_NARRATOR,
     PERSONA_LABELS,
+    PERSONA_OBSERVANT_HOME,
     PRIVACY_DASHBOARD_ONLY,
     PRIVACY_TIERS,
 )
@@ -83,25 +83,30 @@ from .discovery import (
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 _MODE_OPTION_LABELS: dict[str, str] = {
-    MODE_LITE: "Built-in Local Storyteller (No AI or LLM needed)",
-    MODE_FULL: "Assist or Local LLM Mode (Ollama, HA Assist, OpenAI, Gemini)",
+    MODE_LITE: "Built-in Local Banter (No AI or LLM needed)",
+    MODE_FULL: "Assist or Local LLM Group Chat (Ollama, HA Assist, OpenAI, Gemini)",
 }
 
 _PRIVACY_OPTION_LABELS: dict[str, str] = {
-    "dashboard_only": "Dashboard Only (Friendly household tracking, never roasted)",
+    "dashboard_only": "Dashboard Only (Friendly household context, never roasted)",
     "roast_me": "Playful Banter Opt-In (Allow affectionate habit quips)",
     "ghost": "Ghost Quarantine (Never tracked or mentioned anywhere)",
 }
 
+_INTENT_ERROR_PHRASES: tuple[str, ...] = (
+    "sorry, i couldn't understand",
+    "sorry, i am not aware of any device",
+    "unable to understand",
+    "no intent matched",
+)
+
 
 def _mode_selector() -> Any:
-    """Return a native SelectSelector for operating mode with descriptive labels."""
+    """Return a native SelectSelector for operating mode."""
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=[
-                selector.SelectOptionDict(
-                    value=m, label=_MODE_OPTION_LABELS.get(m, m)
-                )
+                selector.SelectOptionDict(value=m, label=_MODE_OPTION_LABELS.get(m, m))
                 for m in OPERATING_MODES
             ],
             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -110,13 +115,11 @@ def _mode_selector() -> Any:
 
 
 def _persona_selector(personas: list[str]) -> Any:
-    """Return a native SelectSelector for narrator persona choices."""
+    """Return a native SelectSelector for House Voice choices."""
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=[
-                selector.SelectOptionDict(
-                    value=p, label=PERSONA_LABELS.get(p, p)
-                )
+                selector.SelectOptionDict(value=p, label=PERSONA_LABELS.get(p, p))
                 for p in personas
             ],
             mode=selector.SelectSelectorMode.DROPDOWN,
@@ -146,6 +149,13 @@ def _conversation_agent_selector() -> Any:
     return str
 
 
+def _cast_entity_selector() -> Any:
+    """Return HA's native searchable multi-entity picker for 10-20 cast personalities."""
+    return selector.EntitySelector(
+        selector.EntitySelectorConfig(multiple=True)
+    )
+
+
 def merge_entry_config(entry: ConfigEntry) -> dict[str, Any]:
     """Merge ConfigEntry `data` and `options` into a single runtime configuration dict."""
     merged = dict(entry.data)
@@ -154,7 +164,7 @@ def merge_entry_config(entry: ConfigEntry) -> dict[str, Any]:
 
 
 def _build_express_defaults(hass: HomeAssistant) -> dict[str, Any]:
-    """Build complete local Lite Mode configuration for 1-click express setup."""
+    """Build complete local configuration for 1-click express setup."""
     house_name = (
         str(hass.config.location_name or DEFAULT_HOUSE_NAME).strip()
         or DEFAULT_HOUSE_NAME
@@ -168,7 +178,7 @@ def _build_express_defaults(hass: HomeAssistant) -> dict[str, Any]:
         CONF_HOUSE_NAME: house_name,
         CONF_OPERATING_MODE: DEFAULT_OPERATING_MODE,
         CONF_CONVERSATION_AGENT_ID: None,
-        CONF_NARRATOR_PERSONA: PERSONA_HOME_NARRATOR,
+        CONF_NARRATOR_PERSONA: PERSONA_OBSERVANT_HOME,
         CONF_CUSTOM_PERSONA_PROMPT: DEFAULT_CUSTOM_PERSONA_PROMPT,
         CONF_QUIET_HOURS_START: DEFAULT_QUIET_HOURS_START,
         CONF_QUIET_HOURS_END: DEFAULT_QUIET_HOURS_END,
@@ -189,10 +199,7 @@ def _build_express_defaults(hass: HomeAssistant) -> dict[str, Any]:
 async def async_validate_conversation_agent(
     hass: HomeAssistant, agent_id: str
 ) -> tuple[str | None, str]:
-    """Run a quick timeout-guarded connectivity probe against `conversation.process`.
-
-    Returns `(error_key_or_none, sample_reply_text)`.
-    """
+    """Run a timeout-guarded probe against `conversation.process` and reject non-LLM intent pipelines."""
     cleaned = str(agent_id or "").strip()
     if not cleaned:
         return "agent_required", ""
@@ -204,7 +211,7 @@ async def async_validate_conversation_agent(
                 "conversation",
                 "process",
                 {
-                    "text": "HomeChronicle connectivity check: reply with a short hello.",
+                    "text": "HomeChronicle group chat probe: reply with a short hello.",
                     "agent_id": cleaned,
                 },
                 blocking=True,
@@ -216,23 +223,22 @@ async def async_validate_conversation_agent(
         return "cannot_connect_agent", ""
 
     sample = ""
+    resp_type = ""
     if isinstance(resp, dict):
         inner = resp.get("response", resp)
         if isinstance(inner, dict):
+            resp_type = str(inner.get("response_type") or "").strip().lower()
             speech = inner.get("speech")
             if isinstance(speech, dict):
                 plain = speech.get("plain")
                 if isinstance(plain, dict) and isinstance(plain.get("speech"), str):
                     sample = plain["speech"].strip()
+
+    lower_sample = sample.lower()
+    if resp_type == "error" or any(p in lower_sample for p in _INTENT_ERROR_PHRASES):
+        return "non_generative_agent", sample[:160]
+
     return None, sample[:160]
-
-
-async def _async_validate_conversation_agent(
-    hass: HomeAssistant, agent_id: str
-) -> str | None:
-    """Compatibility wrapper returning strictly `error_key | None`."""
-    err, _ = await async_validate_conversation_agent(hass, agent_id)
-    return err
 
 
 def parse_aliases_text(
@@ -263,9 +269,9 @@ def parse_aliases_text(
                 if ":" not in line and "=" not in line:
                     continue
                 sep = ":" if ":" in line else "="
-                ent_part, alias_part = line.split(sep, 1)
+                ent_part, rest_part = line.split(sep, 1)
                 ent_clean = ent_part.strip()
-                alias_clean = alias_part.strip()
+                alias_clean = rest_part.split("|", 1)[0].strip()
                 if ent_clean and alias_clean:
                     parsed_overrides[ent_clean] = alias_clean[:80]
 
@@ -277,41 +283,74 @@ def parse_aliases_text(
             result[ent_id] = existing_map[ent_id]
         else:
             raw_lbl = selectable_labels.get(ent_id, ent_id)
-            friendly = raw_lbl.split(" (", 1)[0].strip() if " (" in raw_lbl else raw_lbl
+            friendly = raw_lbl
+            if " — " in friendly:
+                friendly = friendly.split(" — ", 1)[0].strip()
+            elif " (" in friendly:
+                friendly = friendly.split(" (", 1)[0].strip()
             result[ent_id] = friendly or ent_id
     return result
 
 
-_parse_aliases_text = parse_aliases_text
-
-
-def _parse_cast_members_input(
+def parse_cast_members_input(
     raw_cast: Any, tracked_entities: dict[str, str]
 ) -> tuple[list[dict[str, str]], str | None]:
-    """Validate and normalize up to `MAX_CAST_MEMBERS` cast member definitions."""
+    """Parse up to `MAX_CAST_MEMBERS` cast overrides from either structured objects, JSON, or `entity_id: Name | Persona` lines."""
     if raw_cast is None or raw_cast == "" or raw_cast == []:
         return [], None
 
-    items: Any = raw_cast
-    if isinstance(raw_cast, str):
+    items: list[dict[str, Any]] = []
+    if isinstance(raw_cast, list):
+        for elem in raw_cast:
+            if not isinstance(elem, dict):
+                return [], "invalid_cast_format"
+            items.append(elem)
+    elif isinstance(raw_cast, str):
         text = raw_cast.strip()
         if not text:
             return [], None
-        try:
-            items = json.loads(text)
-        except json.JSONDecodeError:
-            return [], "invalid_cast_json"
-
-    if not isinstance(items, list):
-        return [], "invalid_cast_json"
+        if text.startswith("["):
+            try:
+                loaded = json.loads(text)
+            except json.JSONDecodeError:
+                return [], "invalid_cast_format"
+            if not isinstance(loaded, list) or not all(
+                isinstance(x, dict) for x in loaded
+            ):
+                return [], "invalid_cast_format"
+            items = list(loaded)
+        else:
+            for line in text.splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if ":" not in stripped:
+                    return [], "invalid_cast_format"
+                ent_part, detail_part = stripped.split(":", 1)
+                ent_clean = ent_part.strip()
+                if not ent_clean or "." not in ent_clean:
+                    return [], "invalid_cast_format"
+                if "|" in detail_part:
+                    name_part, persona_part = detail_part.split("|", 1)
+                else:
+                    name_part, persona_part = detail_part, ""
+                items.append(
+                    {
+                        "entity_id": ent_clean,
+                        "name": name_part.strip(),
+                        "persona": persona_part.strip(),
+                    }
+                )
+    else:
+        return [], "invalid_cast_format"
 
     normalized: list[dict[str, str]] = []
     seen_ids: set[str] = set()
     for raw_item in items:
-        if not isinstance(raw_item, dict):
-            return [], "invalid_cast_json"
         ent_id = str(raw_item.get("entity_id") or "").strip()
         if not ent_id or "." not in ent_id or ent_id in seen_ids:
+            continue
+        if ent_id not in tracked_entities:
             continue
         seen_ids.add(ent_id)
         auto_defaults = build_auto_cast_member(
@@ -321,6 +360,7 @@ def _parse_cast_members_input(
             {
                 "entity_id": ent_id,
                 "name": str(raw_item.get("name") or auto_defaults["name"]).strip()[:60],
+                "role": str(raw_item.get("role") or auto_defaults["role"]).strip()[:40],
                 "persona": str(
                     raw_item.get("persona") or auto_defaults["persona"]
                 ).strip()[:200],
@@ -338,8 +378,25 @@ def _parse_cast_members_input(
     return normalized, None
 
 
+def format_cast_overrides_lines(
+    cast_members: list[dict[str, Any]], tracked: dict[str, str]
+) -> str:
+    """Format custom cast entries strictly for active `tracked` entities as `entity_id: Name | Persona` lines."""
+    lines: list[str] = []
+    for item in cast_members:
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get("entity_id") or "").strip()
+        if not eid or (tracked and eid not in tracked):
+            continue
+        nm = str(item.get("name") or tracked.get(eid) or eid).strip()
+        persona = str(item.get("persona") or "").strip()
+        lines.append(f"{eid}: {nm} | {persona}" if persona else f"{eid}: {nm}")
+    return "\n".join(lines)
+
+
 class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle the 4-step HomeChronicle onboarding flow (plus zero-input express setup)."""
+    """Handle the 3-step HomeChronicle Group Chat onboarding flow (plus `{}` express setup)."""
 
     VERSION = 1
 
@@ -356,7 +413,7 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 1: Mode & AI Engine (or 1-click Express Setup when empty `{}` is posted)."""
+        """Step 1: Household Name & Banter Engine (or 1-click Express Setup on empty `{}`)."""
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
 
@@ -367,7 +424,6 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            # Zero-key `{}` API call -> instant Express Lite onboarding
             if len(user_input) == 0:
                 express_data = _build_express_defaults(self.hass)
                 return self.async_create_entry(
@@ -379,18 +435,22 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
                 str(user_input.get(CONF_HOUSE_NAME) or default_house).strip()
                 or default_house
             )
-            mode = str(user_input.get(CONF_OPERATING_MODE) or MODE_LITE).strip().lower()
+            mode = (
+                str(user_input.get(CONF_OPERATING_MODE) or MODE_LITE).strip().lower()
+            )
             if mode not in OPERATING_MODES:
                 mode = MODE_LITE
 
-            agent_id_raw = str(user_input.get(CONF_CONVERSATION_AGENT_ID) or "").strip()
+            agent_id_raw = str(
+                user_input.get(CONF_CONVERSATION_AGENT_ID) or ""
+            ).strip()
             agent_id: str | None = agent_id_raw or None
 
             if mode == MODE_FULL:
-                err = await _async_validate_conversation_agent(
+                err, _ = await async_validate_conversation_agent(
                     self.hass, agent_id_raw
                 )
-                if err == "agent_required":
+                if err in {"agent_required", "non_generative_agent"}:
                     errors[CONF_CONVERSATION_AGENT_ID] = err
                 elif err:
                     errors["base"] = err
@@ -405,7 +465,7 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_CONVERSATION_AGENT_ID: agent_id,
                     }
                 )
-                return await self.async_step_persona()
+                return await self.async_step_entities()
 
         suggested: dict[str, Any] = {
             CONF_HOUSE_NAME: self._draft.get(CONF_HOUSE_NAME, default_house),
@@ -422,7 +482,9 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Optional(CONF_HOUSE_NAME): str,
                     vol.Optional(CONF_OPERATING_MODE): _mode_selector(),
-                    vol.Optional(CONF_CONVERSATION_AGENT_ID): _conversation_agent_selector(),
+                    vol.Optional(
+                        CONF_CONVERSATION_AGENT_ID
+                    ): _conversation_agent_selector(),
                 }
             ),
             suggested,
@@ -433,20 +495,65 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_entities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Step 2: Pick ~10-20 Group Chat Appliance Personalities (pre-populated via smart discovery)."""
+        preselected = async_discover_tracked_entities(self.hass)
+        selectable = async_list_selectable_entities(
+            self.hass, include_existing=preselected
+        )
+
+        if user_input is not None:
+            chosen_ids = user_input.get(CONF_TRACKED_ENTITIES)
+            if isinstance(chosen_ids, dict):
+                tracked_map = {str(k): str(v) for k, v in chosen_ids.items()}
+            elif isinstance(chosen_ids, list):
+                clean_ids = [
+                    str(eid).strip()
+                    for eid in chosen_ids
+                    if str(eid).strip() and "." in str(eid).strip()
+                ][:MAX_CAST_MEMBERS]
+                tracked_map = parse_aliases_text(
+                    None, clean_ids, preselected, selectable
+                )
+            else:
+                tracked_map = dict(preselected)
+
+            self._draft[CONF_TRACKED_ENTITIES] = tracked_map
+            return await self.async_step_persona()
+
+        schema = self.add_suggested_values_to_schema(
+            vol.Schema(
+                {
+                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(),
+                }
+            ),
+            {CONF_TRACKED_ENTITIES: list(preselected.keys())},
+        )
+        return self.async_show_form(
+            step_id="entities",
+            data_schema=schema,
+            description_placeholders={
+                "discovered_count": str(len(preselected)),
+            },
+        )
+
     async def async_step_persona(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 2: Narrator Voice, Quiet Hours & Optional Notification Target."""
+        """Step 3: House Narrator Voice, Quiet Hours & Household `person.*` Privacy."""
         mode = self._draft.get(CONF_OPERATING_MODE, MODE_LITE)
         allowed_personas = list(FULL_PERSONAS if mode == MODE_FULL else LITE_PERSONAS)
+        persons = async_discover_persons(self.hass)
         errors: dict[str, str] = {}
 
         if user_input is not None:
             persona = str(
-                user_input.get(CONF_NARRATOR_PERSONA) or PERSONA_HOME_NARRATOR
+                user_input.get(CONF_NARRATOR_PERSONA) or PERSONA_OBSERVANT_HOME
             ).strip()
             if mode == MODE_LITE or persona not in allowed_personas:
-                persona = PERSONA_HOME_NARRATOR
+                persona = PERSONA_OBSERVANT_HOME
 
             custom_prompt = str(
                 user_input.get(CONF_CUSTOM_PERSONA_PROMPT) or ""
@@ -465,38 +572,76 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
             if not _HHMM_RE.match(q_end):
                 errors[CONF_QUIET_HOURS_END] = "invalid_time_format"
 
-            notify_raw = str(user_input.get(CONF_NOTIFY_TARGET) or "").strip()
-
             if not errors:
-                self._draft.update(
-                    {
-                        CONF_NARRATOR_PERSONA: persona,
-                        CONF_CUSTOM_PERSONA_PROMPT: custom_prompt
-                        if mode == MODE_FULL
-                        else "",
-                        CONF_QUIET_HOURS_START: q_start,
-                        CONF_QUIET_HOURS_END: q_end,
-                        CONF_NOTIFY_TARGET: notify_raw or None,
-                    }
+                person_privacy: dict[str, str] = {}
+                explicit_map = user_input.get(CONF_PERSON_PRIVACY)
+                if isinstance(explicit_map, dict):
+                    for ent_id, tier in explicit_map.items():
+                        if str(ent_id).startswith("person.") and tier in PRIVACY_TIERS:
+                            person_privacy[str(ent_id)] = str(tier)
+                for ent_id, _ in persons:
+                    if ent_id in user_input and user_input[ent_id] in PRIVACY_TIERS:
+                        person_privacy[ent_id] = str(user_input[ent_id])
+                    else:
+                        person_privacy.setdefault(ent_id, PRIVACY_DASHBOARD_ONLY)
+
+                notify_raw = str(user_input.get(CONF_NOTIFY_TARGET) or "").strip()
+                final_data = {
+                    CONF_HOUSE_NAME: self._draft.get(
+                        CONF_HOUSE_NAME, DEFAULT_HOUSE_NAME
+                    ),
+                    CONF_OPERATING_MODE: mode,
+                    CONF_CONVERSATION_AGENT_ID: self._draft.get(
+                        CONF_CONVERSATION_AGENT_ID
+                    ),
+                    CONF_NARRATOR_PERSONA: persona,
+                    CONF_CUSTOM_PERSONA_PROMPT: (
+                        custom_prompt if mode == MODE_FULL else ""
+                    ),
+                    CONF_CHRONICLE_CHIME_IN: bool(
+                        user_input.get(
+                            CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN
+                        )
+                    ),
+                    CONF_QUIET_HOURS_START: q_start,
+                    CONF_QUIET_HOURS_END: q_end,
+                    CONF_NOTIFY_TARGET: notify_raw or None,
+                    CONF_TRACKED_ENTITIES: self._draft.get(CONF_TRACKED_ENTITIES, {}),
+                    CONF_PERSON_PRIVACY: person_privacy,
+                    CONF_CAST_MEMBERS: [],
+                    CONF_AUTO_CAST_APPLIANCES: DEFAULT_AUTO_CAST_APPLIANCES,
+                    CONF_DAILY_LLM_CAP: DEFAULT_DAILY_LLM_CAP,
+                    CONF_GLOBAL_BANTER_COOLDOWN_MIN: DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
+                    CONF_PER_ENTITY_COOLDOWN_MIN: DEFAULT_PER_ENTITY_COOLDOWN_MIN,
+                    CONF_BATCH_WINDOW_SEC: DEFAULT_BATCH_WINDOW_SEC,
+                    CONF_LLM_TIMEOUT_SEC: DEFAULT_LLM_TIMEOUT_SEC,
+                }
+                return self.async_create_entry(
+                    title=str(final_data[CONF_HOUSE_NAME] or CARD_TITLE),
+                    data=final_data,
                 )
-                return await self.async_step_entities()
 
         schema_dict: dict[Any, Any] = {
             vol.Optional(
-                CONF_NARRATOR_PERSONA, default=PERSONA_HOME_NARRATOR
+                CONF_NARRATOR_PERSONA, default=PERSONA_OBSERVANT_HOME
             ): _persona_selector(allowed_personas),
             vol.Optional(
-                CONF_QUIET_HOURS_START, default=DEFAULT_QUIET_HOURS_START
-            ): str,
-            vol.Optional(
-                CONF_QUIET_HOURS_END, default=DEFAULT_QUIET_HOURS_END
-            ): str,
-            vol.Optional(CONF_NOTIFY_TARGET, default=""): str,
+                CONF_CHRONICLE_CHIME_IN, default=DEFAULT_CHRONICLE_CHIME_IN
+            ): bool,
         }
         if mode == MODE_FULL:
+            schema_dict[vol.Optional(CONF_CUSTOM_PERSONA_PROMPT, default="")] = str
+        schema_dict[
+            vol.Optional(CONF_QUIET_HOURS_START, default=DEFAULT_QUIET_HOURS_START)
+        ] = str
+        schema_dict[
+            vol.Optional(CONF_QUIET_HOURS_END, default=DEFAULT_QUIET_HOURS_END)
+        ] = str
+        schema_dict[vol.Optional(CONF_NOTIFY_TARGET, default="")] = str
+        for ent_id, _friendly in persons:
             schema_dict[
-                vol.Optional(CONF_CUSTOM_PERSONA_PROMPT, default="")
-            ] = str
+                vol.Optional(ent_id, default=PRIVACY_DASHBOARD_ONLY)
+            ] = _privacy_selector()
 
         return self.async_show_form(
             step_id="persona",
@@ -504,107 +649,9 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_entities(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Step 3: Smart Entity Review (pre-checked top-20 priority entities)."""
-        preselected = async_discover_tracked_entities(self.hass)
-        selectable = async_list_selectable_entities(
-            self.hass, include_existing=preselected
-        )
-
-        if user_input is not None:
-            chosen_ids = user_input.get(CONF_TRACKED_ENTITIES)
-            if isinstance(chosen_ids, dict):
-                tracked_map = {str(k): str(v) for k, v in chosen_ids.items()}
-            elif isinstance(chosen_ids, list):
-                tracked_map = _parse_aliases_text(
-                    None, [str(eid) for eid in chosen_ids], preselected, selectable
-                )
-            else:
-                tracked_map = dict(preselected)
-
-            self._draft[CONF_TRACKED_ENTITIES] = tracked_map
-            return await self.async_step_roster()
-
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_TRACKED_ENTITIES,
-                    default=list(preselected.keys()),
-                ): cv.multi_select(selectable),
-            }
-        )
-        return self.async_show_form(step_id="entities", data_schema=schema)
-
-    async def async_step_roster(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Step 4: Household Roster & `person.*` 3-Tier Privacy Selection."""
-        persons = async_discover_persons(self.hass)
-
-        if user_input is not None:
-            person_privacy: dict[str, str] = {}
-            explicit_map = user_input.get(CONF_PERSON_PRIVACY)
-            if isinstance(explicit_map, dict):
-                for ent_id, tier in explicit_map.items():
-                    if str(ent_id).startswith("person.") and tier in PRIVACY_TIERS:
-                        person_privacy[str(ent_id)] = str(tier)
-            for ent_id, _ in persons:
-                if ent_id in user_input and user_input[ent_id] in PRIVACY_TIERS:
-                    person_privacy[ent_id] = str(user_input[ent_id])
-                else:
-                    person_privacy.setdefault(ent_id, PRIVACY_DASHBOARD_ONLY)
-
-            final_data = {
-                CONF_HOUSE_NAME: self._draft.get(CONF_HOUSE_NAME, DEFAULT_HOUSE_NAME),
-                CONF_OPERATING_MODE: self._draft.get(
-                    CONF_OPERATING_MODE, DEFAULT_OPERATING_MODE
-                ),
-                CONF_CONVERSATION_AGENT_ID: self._draft.get(CONF_CONVERSATION_AGENT_ID),
-                CONF_NARRATOR_PERSONA: self._draft.get(
-                    CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR
-                ),
-                CONF_CUSTOM_PERSONA_PROMPT: self._draft.get(
-                    CONF_CUSTOM_PERSONA_PROMPT, DEFAULT_CUSTOM_PERSONA_PROMPT
-                ),
-                CONF_QUIET_HOURS_START: self._draft.get(
-                    CONF_QUIET_HOURS_START, DEFAULT_QUIET_HOURS_START
-                ),
-                CONF_QUIET_HOURS_END: self._draft.get(
-                    CONF_QUIET_HOURS_END, DEFAULT_QUIET_HOURS_END
-                ),
-                CONF_NOTIFY_TARGET: self._draft.get(CONF_NOTIFY_TARGET),
-                CONF_TRACKED_ENTITIES: self._draft.get(CONF_TRACKED_ENTITIES, {}),
-                CONF_PERSON_PRIVACY: person_privacy,
-                CONF_CAST_MEMBERS: [],
-                CONF_AUTO_CAST_APPLIANCES: DEFAULT_AUTO_CAST_APPLIANCES,
-                CONF_CHRONICLE_CHIME_IN: DEFAULT_CHRONICLE_CHIME_IN,
-                CONF_DAILY_LLM_CAP: DEFAULT_DAILY_LLM_CAP,
-                CONF_GLOBAL_BANTER_COOLDOWN_MIN: DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
-                CONF_PER_ENTITY_COOLDOWN_MIN: DEFAULT_PER_ENTITY_COOLDOWN_MIN,
-                CONF_BATCH_WINDOW_SEC: DEFAULT_BATCH_WINDOW_SEC,
-                CONF_LLM_TIMEOUT_SEC: DEFAULT_LLM_TIMEOUT_SEC,
-            }
-            return self.async_create_entry(
-                title=str(final_data[CONF_HOUSE_NAME] or CARD_TITLE),
-                data=final_data,
-            )
-
-        roster_fields: dict[Any, Any] = {}
-        for ent_id, _friendly in persons:
-            roster_fields[
-                vol.Optional(ent_id, default=PRIVACY_DASHBOARD_ONLY)
-            ] = _privacy_selector()
-
-        return self.async_show_form(
-            step_id="roster",
-            data_schema=vol.Schema(roster_fields),
-        )
-
 
 class HomeChronicleOptionsFlow(OptionsFlow):
-    """Menu-driven Options Flow for HomeChronicle."""
+    """Menu-driven Options Flow for HomeChronicle Group Chat."""
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         """Initialize with active `ConfigEntry`."""
@@ -616,24 +663,147 @@ class HomeChronicleOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show the 5-option HomeChronicle management menu with AI Setup first."""
+        """Show the 4-option HomeChronicle Group Chat configuration menu."""
+        del user_input
         menu = [
+            "cast_entities",
             "ai_setup",
-            "entities_aliases",
-            "cast_personas",
-            "narrator_privacy",
+            "privacy_quiet_hours",
             "rate_limits",
         ]
         return self.async_show_menu(step_id="init", menu_options=menu)
 
+    async def async_step_cast_entities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select ~10-20 Group Chat Appliance Personalities and optional nickname/persona lines."""
+        current = self._current()
+        existing_tracked = (
+            dict(current.get(CONF_TRACKED_ENTITIES))
+            if isinstance(current.get(CONF_TRACKED_ENTITIES), dict)
+            else {}
+        )
+        existing_cast = (
+            list(current.get(CONF_CAST_MEMBERS))
+            if isinstance(current.get(CONF_CAST_MEMBERS), list)
+            else []
+        )
+        selectable = async_list_selectable_entities(
+            self.hass, include_existing=existing_tracked
+        )
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            is_reset = bool(user_input.get("reset_to_auto_discovered"))
+            if is_reset:
+                updated_tracked = async_discover_tracked_entities(self.hass)
+                parsed_cast: list[dict[str, str]] = []
+                err: str | None = None
+            else:
+                raw_selected = user_input.get(CONF_TRACKED_ENTITIES)
+                selected_list = (
+                    [
+                        str(x).strip()
+                        for x in raw_selected
+                        if str(x).strip() and "." in str(x).strip()
+                    ][:MAX_CAST_MEMBERS]
+                    if isinstance(raw_selected, list)
+                    else list(existing_tracked.keys())
+                )
+                raw_overrides = (
+                    user_input.get(CONF_CAST_MEMBERS)
+                    if CONF_CAST_MEMBERS in user_input
+                    else user_input.get("cast_overrides_text", "")
+                )
+                updated_tracked = parse_aliases_text(
+                    raw_overrides if isinstance(raw_overrides, str) else None,
+                    selected_list,
+                    existing_tracked,
+                    selectable,
+                )
+                parsed_cast, err = parse_cast_members_input(
+                    raw_overrides, updated_tracked
+                )
+
+            if err:
+                errors["cast_overrides_text"] = err
+            else:
+                new_options = dict(self._entry.options)
+                new_options.update(
+                    {
+                        CONF_TRACKED_ENTITIES: updated_tracked,
+                        CONF_CAST_MEMBERS: parsed_cast,
+                        CONF_AUTO_CAST_APPLIANCES: bool(
+                            user_input.get(
+                                CONF_AUTO_CAST_APPLIANCES,
+                                current.get(
+                                    CONF_AUTO_CAST_APPLIANCES,
+                                    DEFAULT_AUTO_CAST_APPLIANCES,
+                                ),
+                            )
+                        ),
+                        CONF_CHRONICLE_CHIME_IN: bool(
+                            user_input.get(
+                                CONF_CHRONICLE_CHIME_IN,
+                                current.get(
+                                    CONF_CHRONICLE_CHIME_IN,
+                                    DEFAULT_CHRONICLE_CHIME_IN,
+                                ),
+                            )
+                        ),
+                    }
+                )
+                return self.async_create_entry(title="", data=new_options)
+
+        overrides_default = format_cast_overrides_lines(existing_cast, existing_tracked)
+        suggested = {
+            CONF_TRACKED_ENTITIES: list(existing_tracked.keys()),
+            "reset_to_auto_discovered": False,
+            CONF_AUTO_CAST_APPLIANCES: bool(
+                current.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
+            ),
+            CONF_CHRONICLE_CHIME_IN: bool(
+                current.get(CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN)
+            ),
+            "cast_overrides_text": overrides_default,
+        }
+        schema = self.add_suggested_values_to_schema(
+            vol.Schema(
+                {
+                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(),
+                    vol.Optional("reset_to_auto_discovered"): bool,
+                    vol.Optional(CONF_AUTO_CAST_APPLIANCES): bool,
+                    vol.Optional(CONF_CHRONICLE_CHIME_IN): bool,
+                    vol.Optional("cast_overrides_text"): selector.TextSelector(
+                        selector.TextSelectorConfig(multiline=True)
+                    ),
+                }
+            ),
+            suggested,
+        )
+        return self.async_show_form(
+            step_id="cast_entities",
+            data_schema=schema,
+            errors=errors,
+        )
+
     async def async_step_ai_setup(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Dedicated step to connect a Local LLM (Ollama) or Home Assistant Assist agent."""
+        """Connect a Local LLM (Ollama) or Home Assistant Assist agent and pick House Voice."""
         current = self._current()
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            house_name = (
+                str(
+                    user_input.get(
+                        CONF_HOUSE_NAME,
+                        current.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME,
+                    )
+                ).strip()[:60]
+                or DEFAULT_HOUSE_NAME
+            )
             mode = str(
                 user_input.get(
                     CONF_OPERATING_MODE,
@@ -650,8 +820,8 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 )
             ).strip()
             if mode == MODE_FULL:
-                err = await _async_validate_conversation_agent(self.hass, agent_raw)
-                if err == "agent_required":
+                err, _ = await async_validate_conversation_agent(self.hass, agent_raw)
+                if err in {"agent_required", "non_generative_agent"}:
                     errors[CONF_CONVERSATION_AGENT_ID] = err
                 elif err:
                     errors["base"] = err
@@ -659,11 +829,11 @@ class HomeChronicleOptionsFlow(OptionsFlow):
             persona = str(
                 user_input.get(
                     CONF_NARRATOR_PERSONA,
-                    current.get(CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR),
+                    current.get(CONF_NARRATOR_PERSONA, PERSONA_OBSERVANT_HOME),
                 )
             ).strip()
             if mode == MODE_LITE or persona not in FULL_PERSONAS:
-                persona = PERSONA_HOME_NARRATOR
+                persona = PERSONA_OBSERVANT_HOME
 
             custom_prompt = str(
                 user_input.get(
@@ -678,6 +848,7 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 new_options = dict(self._entry.options)
                 new_options.update(
                     {
+                        CONF_HOUSE_NAME: house_name,
                         CONF_OPERATING_MODE: mode,
                         CONF_CONVERSATION_AGENT_ID: (
                             agent_raw if mode == MODE_FULL else None
@@ -686,31 +857,20 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                         CONF_CUSTOM_PERSONA_PROMPT: (
                             custom_prompt if mode == MODE_FULL else ""
                         ),
-                        CONF_AUTO_CAST_APPLIANCES: bool(
-                            user_input.get(
-                                CONF_AUTO_CAST_APPLIANCES,
-                                current.get(
-                                    CONF_AUTO_CAST_APPLIANCES,
-                                    DEFAULT_AUTO_CAST_APPLIANCES,
-                                ),
-                            )
-                        ),
                     }
                 )
                 return self.async_create_entry(title="", data=new_options)
 
         suggested: dict[str, Any] = {
+            CONF_HOUSE_NAME: str(current.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME),
             CONF_OPERATING_MODE: current.get(
                 CONF_OPERATING_MODE, DEFAULT_OPERATING_MODE
             ),
             CONF_NARRATOR_PERSONA: current.get(
-                CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR
+                CONF_NARRATOR_PERSONA, PERSONA_OBSERVANT_HOME
             ),
             CONF_CUSTOM_PERSONA_PROMPT: str(
                 current.get(CONF_CUSTOM_PERSONA_PROMPT) or ""
-            ),
-            CONF_AUTO_CAST_APPLIANCES: bool(
-                current.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
             ),
         }
         cur_agent = str(current.get(CONF_CONVERSATION_AGENT_ID) or "").strip()
@@ -720,6 +880,7 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         schema = self.add_suggested_values_to_schema(
             vol.Schema(
                 {
+                    vol.Optional(CONF_HOUSE_NAME): str,
                     vol.Optional(CONF_OPERATING_MODE): _mode_selector(),
                     vol.Optional(
                         CONF_CONVERSATION_AGENT_ID
@@ -728,7 +889,6 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                         list(FULL_PERSONAS)
                     ),
                     vol.Optional(CONF_CUSTOM_PERSONA_PROMPT): str,
-                    vol.Optional(CONF_AUTO_CAST_APPLIANCES): bool,
                 }
             ),
             suggested,
@@ -739,134 +899,10 @@ class HomeChronicleOptionsFlow(OptionsFlow):
             errors=errors,
         )
 
-    async def async_step_entities_aliases(
+    async def async_step_privacy_quiet_hours(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage tracked entities and assign friendly lore aliases."""
-        current = self._current()
-        existing_tracked = (
-            dict(current.get(CONF_TRACKED_ENTITIES))
-            if isinstance(current.get(CONF_TRACKED_ENTITIES), dict)
-            else {}
-        )
-        selectable = async_list_selectable_entities(
-            self.hass, include_existing=existing_tracked
-        )
-
-        if user_input is not None:
-            raw_selected = user_input.get(CONF_TRACKED_ENTITIES)
-            if isinstance(raw_selected, dict):
-                updated_tracked = {str(k): str(v) for k, v in raw_selected.items()}
-            else:
-                selected_list = (
-                    [str(x) for x in raw_selected]
-                    if isinstance(raw_selected, list)
-                    else list(existing_tracked.keys())
-                )
-                updated_tracked = _parse_aliases_text(
-                    user_input.get("aliases_text"),
-                    selected_list,
-                    existing_tracked,
-                    selectable,
-                )
-
-            new_options = dict(self._entry.options)
-            new_options[CONF_TRACKED_ENTITIES] = updated_tracked
-            return self.async_create_entry(title="", data=new_options)
-
-        aliases_lines = "\n".join(
-            f"{eid}: {alias}" for eid, alias in sorted(existing_tracked.items())
-        )
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_TRACKED_ENTITIES,
-                    default=list(existing_tracked.keys()),
-                ): cv.multi_select(selectable),
-                vol.Optional("aliases_text", default=aliases_lines): str,
-            }
-        )
-        return self.async_show_form(step_id="entities_aliases", data_schema=schema)
-
-    async def async_step_cast_personas(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Configure automatic or custom Cast Member appliance personas and `chronicle_chime_in`."""
-        current = self._current()
-        tracked = (
-            dict(current.get(CONF_TRACKED_ENTITIES))
-            if isinstance(current.get(CONF_TRACKED_ENTITIES), dict)
-            else {}
-        )
-        existing_cast = (
-            list(current.get(CONF_CAST_MEMBERS))
-            if isinstance(current.get(CONF_CAST_MEMBERS), list)
-            else []
-        )
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            raw_cast = (
-                user_input.get(CONF_CAST_MEMBERS)
-                if CONF_CAST_MEMBERS in user_input
-                else user_input.get("cast_members_json", "")
-            )
-            parsed_cast, err = _parse_cast_members_input(raw_cast, tracked)
-            if err:
-                errors["cast_members_json"] = err
-            else:
-                new_options = dict(self._entry.options)
-                new_options[CONF_CAST_MEMBERS] = parsed_cast
-                new_options[CONF_AUTO_CAST_APPLIANCES] = bool(
-                    user_input.get(
-                        CONF_AUTO_CAST_APPLIANCES,
-                        current.get(
-                            CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES
-                        ),
-                    )
-                )
-                new_options[CONF_CHRONICLE_CHIME_IN] = bool(
-                    user_input.get(
-                        CONF_CHRONICLE_CHIME_IN,
-                        current.get(
-                            CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN
-                        ),
-                    )
-                )
-                return self.async_create_entry(title="", data=new_options)
-
-        default_json = json.dumps(existing_cast, indent=2) if existing_cast else ""
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_AUTO_CAST_APPLIANCES,
-                    default=bool(
-                        current.get(
-                            CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES
-                        )
-                    ),
-                ): bool,
-                vol.Optional(
-                    CONF_CHRONICLE_CHIME_IN,
-                    default=bool(
-                        current.get(
-                            CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN
-                        )
-                    ),
-                ): bool,
-                vol.Optional("cast_members_json", default=default_json): str,
-            }
-        )
-        return self.async_show_form(
-            step_id="cast_personas",
-            data_schema=schema,
-            errors=errors,
-        )
-
-    async def async_step_narrator_privacy(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Configure operating mode, persona, custom prompt, Quiet Hours, notify target, and privacy tiers."""
+        """Configure overnight Quiet Hours, optional notify target, and `person.*` privacy tiers."""
         current = self._current()
         persons = async_discover_persons(self.hass)
         existing_privacy = (
@@ -877,46 +913,6 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            mode = str(
-                user_input.get(
-                    CONF_OPERATING_MODE,
-                    current.get(CONF_OPERATING_MODE, DEFAULT_OPERATING_MODE),
-                )
-            ).strip()
-            if mode not in OPERATING_MODES:
-                mode = MODE_LITE
-
-            agent_raw = str(
-                user_input.get(
-                    CONF_CONVERSATION_AGENT_ID,
-                    current.get(CONF_CONVERSATION_AGENT_ID) or "",
-                )
-            ).strip()
-            if mode == MODE_FULL:
-                err = await _async_validate_conversation_agent(self.hass, agent_raw)
-                if err == "agent_required":
-                    errors[CONF_CONVERSATION_AGENT_ID] = err
-                elif err:
-                    errors["base"] = err
-
-            persona = str(
-                user_input.get(
-                    CONF_NARRATOR_PERSONA,
-                    current.get(CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR),
-                )
-            ).strip()
-            if mode == MODE_LITE or persona not in FULL_PERSONAS:
-                persona = PERSONA_HOME_NARRATOR
-
-            custom_prompt = str(
-                user_input.get(
-                    CONF_CUSTOM_PERSONA_PROMPT,
-                    current.get(CONF_CUSTOM_PERSONA_PROMPT, ""),
-                )
-            ).strip()
-            if len(custom_prompt) > MAX_CUSTOM_PERSONA_CHARS:
-                errors[CONF_CUSTOM_PERSONA_PROMPT] = "prompt_too_long"
-
             q_start = str(
                 user_input.get(
                     CONF_QUIET_HOURS_START,
@@ -948,14 +944,6 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 new_options = dict(self._entry.options)
                 new_options.update(
                     {
-                        CONF_OPERATING_MODE: mode,
-                        CONF_CONVERSATION_AGENT_ID: (
-                            agent_raw if mode == MODE_FULL else None
-                        ),
-                        CONF_NARRATOR_PERSONA: persona,
-                        CONF_CUSTOM_PERSONA_PROMPT: (
-                            custom_prompt if mode == MODE_FULL else ""
-                        ),
                         CONF_QUIET_HOURS_START: q_start,
                         CONF_QUIET_HOURS_END: q_end,
                         CONF_NOTIFY_TARGET: notify_clean or None,
@@ -965,19 +953,6 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 return self.async_create_entry(title="", data=new_options)
 
         fields: dict[Any, Any] = {
-            vol.Optional(
-                CONF_OPERATING_MODE,
-                default=current.get(CONF_OPERATING_MODE, DEFAULT_OPERATING_MODE),
-            ): _mode_selector(),
-            vol.Optional(CONF_CONVERSATION_AGENT_ID): _conversation_agent_selector(),
-            vol.Optional(
-                CONF_NARRATOR_PERSONA,
-                default=current.get(CONF_NARRATOR_PERSONA, PERSONA_HOME_NARRATOR),
-            ): _persona_selector(list(FULL_PERSONAS)),
-            vol.Optional(
-                CONF_CUSTOM_PERSONA_PROMPT,
-                default=str(current.get(CONF_CUSTOM_PERSONA_PROMPT) or ""),
-            ): str,
             vol.Optional(
                 CONF_QUIET_HOURS_START,
                 default=str(
@@ -1003,19 +978,9 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 )
             ] = _privacy_selector()
 
-        suggested_np: dict[str, Any] = {}
-        cur_agent = str(current.get(CONF_CONVERSATION_AGENT_ID) or "").strip()
-        if cur_agent:
-            suggested_np[CONF_CONVERSATION_AGENT_ID] = cur_agent
-
-        schema = self.add_suggested_values_to_schema(
-            vol.Schema(fields),
-            suggested_np,
-        )
-
         return self.async_show_form(
-            step_id="narrator_privacy",
-            data_schema=schema,
+            step_id="privacy_quiet_hours",
+            data_schema=vol.Schema(fields),
             errors=errors,
         )
 
@@ -1130,8 +1095,7 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_BATCH_WINDOW_SEC,
                     default=int(
-                        current.get(CONF_BATCH_WINDOW_SEC)
-                        or DEFAULT_BATCH_WINDOW_SEC
+                        current.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
                     ),
                 ): vol.All(
                     vol.Coerce(int),

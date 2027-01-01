@@ -3,10 +3,10 @@
 [![HACS Custom](https://img.shields.io/badge/HACS-Pending%20Approval%20(Custom%20Repo)-f59e0b.svg?style=flat-square)](https://www.hacs.xyz/)
 [![Live Sandbox](https://img.shields.io/badge/Live%20Sandbox-GitHub%20Pages-0ea5e9.svg?style=flat-square)](https://neural-tinker.github.io/home-chronicle/)
 [![Zero Helpers](https://img.shields.io/badge/Home%20Assistant-Zero%20Helpers-18BCF2.svg?style=flat-square)](https://www.home-assistant.io/)
-[![Version](https://img.shields.io/badge/version-v1.0.1-10b981.svg?style=flat-square)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.0.2-10b981.svg?style=flat-square)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-Self-contained **Home Assistant Custom Integration + Companion Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.1`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real household device transitions into crystal-clear **Spark Quests**, daily Habit & Guard streaks, a Recorder-independent `"On This Day"` almanac, and lively Appliance House Chat.
+Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.2`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.
 
 ![HomeChronicle Preview](https://raw.githubusercontent.com/neural-tinker/home-chronicle/main/dist/home-chronicle-story.gif)
 
@@ -39,7 +39,7 @@ Self-contained **Home Assistant Custom Integration + Companion Lovelace Card** (
 
 > [!CAUTION]
 > **Downloading via HACS or copying files into `custom_components/` only places the files on disk—the custom card will NOT appear until you add the integration!**
-> After restarting Home Assistant, go to **Settings → Devices & Services → + Add Integration**, search for **HomeChronicle**, and click **Submit** (or click the button below). Adding the integration starts the backend and automatically registers `/home_chronicle_static/home-chronicle.js?v=1.0.1` in Lovelace Dashboard Resources.
+> After restarting Home Assistant, go to **Settings → Devices & Services → + Add Integration**, search for **HomeChronicle**, and click **Submit** (or click the button below). Adding the integration starts the backend and automatically registers `/home_chronicle_static/home-chronicle.js?v=1.0.2` in Lovelace Dashboard Resources.
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_chronicle)
 
@@ -47,26 +47,25 @@ Self-contained **Home Assistant Custom Integration + Companion Lovelace Card** (
 
 ## Operating Modes & Key Capabilities
 
-- **Built-in Local Storyteller (`lite` — Default, Zero External APIs):** Fun right out of the box with **no LLM required**. Ships with the **`Home Narrator`** (`home_narrator`) personality, automatic **Appliance Cast** roles & icons (zero JSON writing), cooldown-guarded local Jinja2 appliance quips, an instant **Spark Pulse** check-in (`+75 XP` starter quest + daily bonus), a 10-quest device-tailored Spark Quest pool with free local shuffling, and midnight `"On This Day"` almanac snapshots (`0` calls to `conversation.process`).
-- **Assist / Local LLM Mode (`full` — Ollama, Home Assistant Assist, OpenAI, Gemini):** Connect any Home Assistant Conversation Agent either during setup, in **Settings → Devices & Services → HomeChronicle → Configure → Local and Assist LLM Setup**, or **directly inside the card** via the **AI & Household Setup** (`mdi:tune-variant`) modal. Protected by a single-flight concurrency lock and 4-layer quota governor (daily call cap, 80/20 priority reserve, global/per-device banter cooldowns, 90-second event batching window, and automatic Path A timeout fallback) to unlock curated personas (`victorian_butler`, `ship_ai`, `noir_detective`, `sarcastic_roommate`, `custom`), AI-crafted quests, and multi-appliance group banter.
-- **Crystal-Clear Spark Quests & Tappable Detail Inspector:** Every active Spark Quest and daily streak displays an explicit **"How to complete"** requirement box, live **matched home device chips** (tap any device to open Home Assistant's native More Info dialog), and human-readable progress units (`15 / 60 min 'locked'`, `1 / 3 events · 60 min window`, `Window Open Now (05:30–10:30)`). Tap any quest or streak card to open its step-by-step **Detail Inspector** modal.
-- **Privacy & Anti-Annoyance Guardrails:** Filtered listener strictly on user-approved `tracked_entities` (auto-discovered via Include → Hard Exclude → Top-20 Priority Cap), 5-second bounce filter, Quiet Hours (`22:00`–`07:30` default), media playback suppression, master mute switch (`switch.home_chronicle_notifications_enabled`), and 3-tier per-`person.*` privacy (`dashboard_only` default, `roast_me` opt-in, `ghost` quarantine).
+- **Single-View Household Group Chat Moderated by The House:** One focused chronological chat view where your major appliances banter, complain, and react to real household state changes while **The House** (`house_name`, speaking in first person as `"I"`, `"my walls"`, and `"my breakers"`) chimes in as moderator (`observant_home`, `weary_foundation`, `dignified_manor`, `smart_chassis`, `deadpan_house`, or `custom`).
+- **10–20 Appliance Personalities & Smart Discovery:** Automatically discovers and pre-selects up to **20 major household entities** during setup (`climate`, `vacuum`/`water_heater`, `lock`, `cover`, washer/dryer/dishwasher/fridge/oven/espresso power & cycle sensors, doors/windows, fans, primary TVs/speakers, and whole-home power meters) and assigns every selected device a distinct role, MDI avatar, and personality—customizable anytime in Integration Options or directly inside the card's **Household Cast & AI Setup** modal.
+- **Built-in Local Banter (`lite` — Default, Zero External APIs):** Works immediately out of the box with `0` calls to `conversation.process`. Includes multi-turn cross-appliance rivalry comebacks (Thermostat calling out open doors while actively heating/cooling, Dryer groaning when Washer finishes, Grid Accountant auditing high-wattage surges, and The House chiming in on 3-in-15m repeat bursts or late-night activity).
+- **Assist / Local LLM Group Chat (`full` — Ollama, Home Assistant Assist, OpenAI, Gemini):** Connect any generative Home Assistant Conversation Agent for multi-appliance scenes enriched with **live cast states** and **recent chat memory** (last 8 messages so appliances reply to earlier jokes without repeating themselves). Protected by a single-flight lock, daily call cap (`40`/day default, 100% dedicated to banter), `45s` scene batching window, `15m` global / `30m` per-device cooldowns, power-regime standby jitter filtering (`< 15 W` ignored), and automatic local banter fallback.
+- **Privacy & Anti-Annoyance Guardrails:** Filtered state listener strictly on your selected cast entities, 5-second flap/bounce filter, Quiet Hours (`22:00`–`07:30` default), media playback suppression, master mute switch (`switch.home_chronicle_notifications_enabled`), and 3-tier per-`person.*` privacy (`dashboard_only` default, `roast_me` opt-in, `ghost` quarantine).
 - **Zero External Helpers & Automatic Dashboard Resource Registration:** Requires `0` `input_*` helpers or YAML packages. Adding the integration automatically serves and registers `/home_chronicle_static/home-chronicle.js` in Lovelace Dashboard Resources (`lovelace/resources`), and deleting the integration cleanly removes the resource and `<config>/.storage/home_chronicle*`.
 
 ---
 
-## Connecting a Local LLM (Ollama) or Home Assistant Assist Agent
+## Managing Your 10–20 Cast Personalities & Connecting Assist / Ollama
 
-You can start in **Built-in Local Storyteller** mode and add an LLM whenever you want:
-
-1. **Add an AI / Local LLM Integration to Home Assistant:**
+1. **Add a Generative AI / Local LLM Integration to Home Assistant (Optional):**
    - **Local LLM (100% self-hosted):** Go to **Settings → Devices & Services → + Add Integration**, search for **Ollama** (or **LocalAI** / **Llama.cpp**), and connect your local model server.
-   - **Cloud or Assist Pipeline:** Add **OpenAI Conversation**, **Google Generative AI**, or **Anthropic** under **Settings → Devices & Services**, or configure an agent under **Settings → Voice Assistants**.
-2. **Connect It Inside the HomeChronicle Card (Fastest):**
-   - On the **HomeChronicle** card, tap the **`Local`** header pill or the **`mdi:tune-variant`** toolbar icon (visible to Home Assistant Admins) to open **AI & Household Setup**.
-   - Select **Assist / Local LLM Mode**, choose your discovered agent from the **Discovered Conversation Agents** dropdown, click **Test Agent Connection** to verify a live response, choose a **Narrator Personality**, and tap the top-right **✓ Save** button.
+   - **Cloud or LLM-Backed Assist Pipeline:** Add **OpenAI Conversation**, **Google Generative AI**, or **Anthropic** under **Settings → Devices & Services**. *(Note: Home Assistant's built-in non-LLM `conversation.home_assistant` command parser only matches voice commands and cannot generate banter; HomeChronicle automatically detects this during testing.)*
+2. **Customize Cast & AI Inside the Card (Fastest):**
+   - On the **HomeChronicle** card, tap the **`mdi:tune-variant`** toolbar button, the **`Local` / `AI`** header pill, or **Manage Cast Personalities & AI** inside the Settings Gear drawer (visible to Home Assistant Admins).
+   - Pick **10–20 household entities** with Home Assistant's native entity picker (or click **Auto-Suggest Major Appliances**), customize optional nicknames and personality blurbs inline, test your Conversation Agent connection, and tap the top-right **✓ Save** button.
 3. **Or Configure via Integration Options:**
-   - Go to **Settings → Devices & Services → HomeChronicle → Configure → Local and Assist LLM Setup** and pick your agent using Home Assistant's native Conversation Agent selector.
+   - Go to **Settings → Devices & Services → HomeChronicle → Configure** to edit **Group Chat Cast Personalities (10–20 Devices)**, **Assist, Local LLM & House Voice**, **Quiet Hours & Household Privacy**, or **Banter Pacing & Daily AI Quota**.
 
 ---
 
@@ -74,12 +73,10 @@ You can start in **Built-in Local Storyteller** mode and add an LLM whenever you
 
 | Entity ID | Platform | Description |
 | :--- | :--- | :--- |
-| `sensor.home_chronicle_house_level` | `sensor` | Current integer House Level with `xp`, `xp_to_next_level`, `title`, and `active_streaks_summary` attributes. |
-| `sensor.home_chronicle_latest_unlock` | `sensor` | Most recently unlocked achievement title with `description`, `rarity`, `xp`, `unlocked_at`, and `flavor_text`. |
-| `sensor.home_chronicle_llm_budget_remaining` | `sensor` | Remaining daily LLM credits (`0` in `lite` mode) with `daily_cap`, `calls_used`, `in_priority_reserve`, and `quiet_hours_active`. |
-| `event.home_chronicle_lore_triggered` | `event` | Emits `achievement_unlocked`, `anomaly_remark`, and `on_this_day` structured payloads for optional user automations. |
-| `select.home_chronicle_narrator_persona` | `select` | Live switcher between `off`, `home_narrator`, and (in Full Mode) curated/custom personas. |
-| `switch.home_chronicle_notifications_enabled` | `switch` | Master kill-switch muting push/TTS output while background tracking and dashboard feeds continue. |
+| `sensor.home_chronicle_llm_budget_remaining` | `sensor` | Remaining daily Assist/LLM banter calls (`0` in `lite` mode) with `daily_cap`, `calls_used`, `cast_count`, and `quiet_hours_active` attributes. |
+| `event.home_chronicle_lore_triggered` | `event` | Emits `banter_thread` and `house_remark` structured payloads whenever a new group-chat exchange lands. |
+| `select.home_chronicle_narrator_persona` | `select` | Live switcher between `off`, `observant_home`, and (in Full Mode) curated/custom first-person House Voices. |
+| `switch.home_chronicle_notifications_enabled` | `switch` | Master kill-switch muting optional `notify.*` output while dashboard group-chat banter continues. |
 
 ---
 
@@ -101,15 +98,15 @@ type: custom:home-chronicle
 admin_lock: true
 title: HomeChronicle
 show_header: true
-haptics: true
-default_tab: chronicle
-hide_roasts: false
-show_streaks: true
+show_cast_bar: true
+show_trigger_context: true
 show_budget_badge: true
 show_setup_banner: true
-max_chat_messages: 20
+hide_roasts: false
+haptics: true
+max_chat_messages: 30
 height_mode: auto
-card_height: 660
+card_height: 620
 ```
 
 ### YAML Options
@@ -118,17 +115,17 @@ card_height: 660
 | :--- | :--- | :--- | :--- |
 | `card_id` | `string` | Auto-generated | Unique card instance ID used for per-card Live Settings Drawer overrides (`localStorage` + `frontend/set_user_data`). |
 | `admin_lock` | `boolean` | `true` | Visible only to Home Assistant Admins at the top of the Settings Drawer; when checked, hides card settings and the Settings Gear completely from non-admin users. |
-| `title` | `string` | `"HomeChronicle"` | Header title displayed on the card. |
-| `show_header` | `boolean` | `true` | Show or hide the House Level hero header and XP progress bar. |
+| `title` | `string` | `"HomeChronicle"` | Fallback header title displayed when `house_name` is not set. |
+| `show_header` | `boolean` | `true` | Show or hide the Household Group Chat header and action toolbar. |
+| `show_cast_bar` | `boolean` | `true` | Show the scrollable live Appliance Cast presence strip above the chat feed. |
+| `show_trigger_context` | `boolean` | `true` | Show the triggering device transition pill above each new banter thread. |
+| `show_budget_badge` | `boolean` | `true` | Display the active House Voice and interactive Local / Assist AI status pill in the header. |
+| `show_setup_banner` | `boolean` | `true` | Show a dismissible Cast & AI Setup tip banner for Home Assistant Admins when in Local Mode or below 6 cast devices. |
+| `hide_roasts` | `boolean` | `false` | Filter out `is_roast: true` Group Chat messages on shared family dashboards. |
 | `haptics` | `boolean` | `true` | Enable native Home Assistant Companion App haptic feedback (`window` `haptic` events, zero audio). |
-| `default_tab` | `string` | `"chronicle"` | Initial active view tab: `"chronicle"` (Streaks & Spark Quests), `"chat"` (House Chat & Appliance Cast), or `"almanac"` (On This Day & Trophies). |
-| `hide_roasts` | `boolean` | `false` | Filter out `is_roast: true` House Chat messages on shared family dashboards. |
-| `show_streaks` | `boolean` | `true` | Display the household `avoidance` and `habit` streak cards at the top of the Chronicle tab. |
-| `show_budget_badge` | `boolean` | `true` | Display the active narrator persona and interactive Local / Assist AI status pill in the header. |
-| `show_setup_banner` | `boolean` | `true` | Show a dismissible Quick-Start & AI Setup tip banner for Home Assistant Admins while in Local Mode. |
-| `max_chat_messages` | `number` | `20` | Maximum number of House Chat messages shown in the feed (`5`–`50`, step `5`). |
+| `max_chat_messages` | `number` | `30` | Maximum number of Group Chat messages shown in the feed (`10`–`50`, step `5`). |
 | `height_mode` | `string` | `"auto"` | `"auto"` (full-screen on Panel & Google Cast), `"fullscreen"`, or `"fixed"`. |
-| `card_height` | `number` | `660` | Fixed card height in pixels (`320`–`860` px, step `20`). |
+| `card_height` | `number` | `620` | Fixed card height in pixels (`320`–`860` px, step `20`). |
 
 ---
 
@@ -136,16 +133,14 @@ card_height: 660
 
 | Service | Description | Fields |
 | :--- | :--- | :--- |
-| `home_chronicle.dismiss_quest` | Remove an active LLM-generated quest from HomeChronicle. | `quest_id` |
-| `home_chronicle.reroll_quests` | Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode. | None |
-| `home_chronicle.dismiss_chat_message` | Mark an Appliance Group Chat message as dismissed. | `message_id` |
-| `home_chronicle.trigger_weekly_recap` | Generate a structured Household RPG Recap summary. | None |
-| `home_chronicle.spark_pulse` | Complete the First Spark starter quest or log a live household appliance pulse check-in. | None |
+| `home_chronicle.prompt_banter` | Trigger an immediate household group-chat exchange across active appliances and The House. | `topic` |
+| `home_chronicle.dismiss_chat_message` | Hide a single message from the Household Group Chat feed. | `message_id` |
+| `home_chronicle.clear_chat_history` | Clear the Household Group Chat ring buffer and post a fresh welcome message. | None |
 
 ```yaml
-action: home_chronicle.dismiss_quest
+action: home_chronicle.prompt_banter
 data:
-  quest_id: llm_a1b2c3d4
+  topic: "Why is the kitchen so warm right now?"
 ```
 
 ---
@@ -178,7 +173,7 @@ data:
 ## Uninstalling
 
 1. Remove any `custom:home-chronicle` cards from your dashboards.
-2. Go to **Settings → Devices & Services → HomeChronicle → ⋮ → Delete** (automatically cleans up the Lovelace Dashboard Resource, `<config>/.storage/home_chronicle`, and `<config>/.storage/home_chronicle.almanac`).
+2. Go to **Settings → Devices & Services → HomeChronicle → ⋮ → Delete** (automatically cleans up the Lovelace Dashboard Resource, `<config>/.storage/home_chronicle`, and `<config>/.storage/home_chronicle_media/`).
 3. Remove **HomeChronicle** in HACS / Marketplace (or delete `<config>/custom_components/home_chronicle/`) and restart Home Assistant.
 
 ---

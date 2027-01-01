@@ -4,6 +4,13 @@ All notable changes to **HomeChronicle** (`home-chronicle` / `custom_components/
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-31
+
+- **Single-View Household Appliance Group Chat Pivot:** Streamlined **HomeChronicle** into one focused chronological group chat where **10–20 major household appliances** banter and react to real state changes while **The House** (`house_name`) moderates in first person (`observant_home`, `weary_foundation`, `dignified_manor`, `smart_chassis`, `deadpan_house`, or `custom`)—removing RPG quests, streaks, XP, and multi-tab clutter.
+- **Smart 10–20 Appliance Cast Discovery & Multi-Turn Local Rivalry Banter (`lite` Default):** Auto-discovers up to 20 major household entities during setup with an 18-archetype cast roster, power-regime standby jitter filtering (`< 15 W` ignored), repeat-burst detection, and cross-appliance rivalry comebacks (Patio Door vs. Thermostat, Washer vs. Dryer, Grid Accountant surges, and House chime-ins) with `0` external API calls.
+- **Assist / Local LLM Group Chat (`full` Mode):** Connects any generative Home Assistant Conversation Agent (Ollama, OpenAI, Gemini, Anthropic, or LLM-backed Assist; rejects non-generative intent pipelines) with live cast state + 8-message chat memory, `40`/day banter quota, `45s` scene batching, and automatic local fallback.
+- **Top-Layer Household Cast & AI Setup Modal & Updated Entities/Services/YAML:** Ships a single-header `<dialog>` (`MODAL-*`) with native `<ha-selector>` entity picking and inline personality editing, exposes 4 focused entities and 3 services (`home_chronicle.prompt_banter`, `home_chronicle.dismiss_chat_message`, `home_chronicle.clear_chat_history`), and updates card YAML options (`show_cast_bar`, `show_trigger_context`, `max_chat_messages: 30`, `card_height: 620`, removing `default_tab` and `show_streaks`).
+
 ## [1.0.1] - 2026-12-30
 
 - **Built-in Local Storyteller & Spark Pulse (`home_chronicle.spark_pulse`):** Added instant Spark Pulse check-in (`+75 XP` *First Spark Check-In* starter quest + daily `+15 XP` bonus), automatic 10-archetype Appliance Cast roles/icons with cooldown-guarded local Jinja2 appliance quips, and free local quest shuffling across the 10-quest device-tailored Spark Quest pool (`0` external API calls in `lite` mode).

@@ -3,8 +3,8 @@
   "domain": "home_chronicle",
   "target_type": "integration",
   "card_title": "HomeChronicle",
-  "card_description": "Self-contained **Home Assistant Custom Integration + Companion Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.1`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real household device transitions into crystal-clear **Spark Quests**, daily Habit & Guard streaks, a Recorder-independent `\"On This Day\"` almanac, and lively Appliance House Chat.",
-  "version": "1.0.1",
+  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.2`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
+  "version": "1.0.2",
   "github_owner": "neural-tinker",
   "repo_name": "home-chronicle",
   "repo_url": "https://github.com/neural-tinker/home-chronicle",
@@ -23,44 +23,88 @@
     }
   ],
   "extra_entities": {
-    "binary_sensor.front_door": {
+    "binary_sensor.patio_door": {
+      "state": "on",
+      "attributes": {
+        "friendly_name": "Patio Door",
+        "device_class": "door"
+      }
+    },
+    "binary_sensor.kitchen_fridge": {
       "state": "off",
       "attributes": {
-        "friendly_name": "Front Door",
-        "device_class": "occupancy"
+        "friendly_name": "Kitchen Fridge",
+        "device_class": "door"
+      }
+    },
+    "sensor.washer_power": {
+      "state": "485",
+      "attributes": {
+        "friendly_name": "Laundry Washer",
+        "device_class": "power",
+        "unit_of_measurement": "W"
+      }
+    },
+    "sensor.dryer_power": {
+      "state": "3",
+      "attributes": {
+        "friendly_name": "Laundry Dryer",
+        "device_class": "power",
+        "unit_of_measurement": "W"
       }
     },
     "lock.front_lock": {
       "state": "locked",
       "attributes": {
-        "friendly_name": "Front Lock"
+        "friendly_name": "Front Door Lock"
+      }
+    },
+    "sensor.home_power": {
+      "state": "3840",
+      "attributes": {
+        "friendly_name": "Whole-Home Power",
+        "device_class": "power",
+        "unit_of_measurement": "W"
+      }
+    },
+    "vacuum.roborock": {
+      "state": "docked",
+      "attributes": {
+        "friendly_name": "Hallway Vacuum"
+      }
+    },
+    "media_player.living_room_tv": {
+      "state": "idle",
+      "attributes": {
+        "friendly_name": "Living Room TV"
+      }
+    },
+    "fan.bedroom_fan": {
+      "state": "on",
+      "attributes": {
+        "friendly_name": "Bedroom Fan"
       }
     }
   },
   "services": {
-    "dismiss_quest": {
-      "name": "Dismiss Quest",
-      "description": "Remove an active LLM-generated quest from HomeChronicle.",
+    "prompt_banter": {
+      "name": "Prompt Household Banter",
+      "description": "Trigger an immediate household group-chat exchange across active appliances and The House.",
       "fields": {
-        "quest_id": {
-          "name": "Quest ID",
-          "description": "Identifier of the active LLM quest to dismiss.",
-          "required": true,
-          "example": "llm_a1b2c3d4",
+        "topic": {
+          "name": "Optional Topic",
+          "description": "Optional prompt or household situation for the appliances to argue about.",
+          "required": false,
+          "example": "Why is the kitchen so warm right now?",
           "selector": {
             "text": {}
           }
         }
       }
     },
-    "reroll_quests": {
-      "name": "Shuffle or Reroll Quests",
-      "description": "Generate bespoke Assist / LLM quests in Full Mode (1 priority credit), or shuffle device-matched Spark Quests in Local Mode.",
-      "fields": {}
-    },
     "dismiss_chat_message": {
       "name": "Dismiss Chat Message",
-      "description": "Mark an Appliance Group Chat message as dismissed.",
+      "description": "Hide a single message from the Household Group Chat feed.",
       "fields": {
         "message_id": {
           "name": "Message ID",
@@ -73,14 +117,9 @@
         }
       }
     },
-    "trigger_weekly_recap": {
-      "name": "Trigger Weekly Recap",
-      "description": "Generate a structured Household RPG Recap summary.",
-      "fields": {}
-    },
-    "spark_pulse": {
-      "name": "Trigger Spark Pulse Check-In",
-      "description": "Complete the First Spark starter quest or log a live household appliance pulse check-in.",
+    "clear_chat_history": {
+      "name": "Clear Chat History",
+      "description": "Clear the Household Group Chat ring buffer and post a fresh welcome message.",
       "fields": {}
     }
   },
@@ -95,202 +134,114 @@
     "global_settings": {
       "admin_lock": true,
       "admin_control_only": false,
-      "notifications_enabled": true
+      "notifications_enabled": true,
+      "setup_banner_dismissed": false
     },
     "card_settings": {},
     "house": {
       "name": "Forge HACS Showcase",
       "operating_mode": "lite",
-      "narrator_persona": "home_narrator",
-      "xp": 0,
-      "level": 1,
-      "xp_to_next_level": 250,
-      "title": "Humble Hearth",
-      "last_midnight_rollover": "2026-12-16"
+      "conversation_agent_id": null,
+      "narrator_persona": "observant_home",
+      "narrator_label": "Observant Home",
+      "chronicle_chime_in": true,
+      "tracked_count": 0,
+      "cast_count": 0,
+      "active_cast_count": 0,
+      "recommended_min_cast": 10,
+      "recommended_max_cast": 20,
+      "last_midnight_rollover": "2026-12-31"
     },
-    "budget": {
-      "date": "2026-12-16",
-      "daily_cap": 20,
-      "llm_calls_used": 0,
-      "remaining": 20,
-      "in_priority_reserve": false,
-      "quiet_hours_active": false,
-      "last_banter_ts": null
-    },
-    "streaks": {
-      "secure_threshold": {
-        "id": "secure_threshold",
-        "title": "Sealed Thresholds",
-        "description": "No exterior door or garage left open longer than 15 minutes.",
-        "type": "avoidance",
-        "current": 0,
-        "best": 0,
-        "violated_today": false,
-        "completed_today": false,
-        "last_updated": "2026-12-16T19:27:34.188868+00:00",
-        "last_broken_reason": ""
-      },
-      "steady_hearth": {
-        "id": "steady_hearth",
-        "title": "Steady Hearth",
-        "description": "Avoid more than 6 manual thermostat mode/setpoint flips in one day.",
-        "type": "avoidance",
-        "current": 0,
-        "best": 0,
-        "violated_today": false,
-        "completed_today": false,
-        "last_updated": "2026-12-16T19:27:34.188868+00:00",
-        "last_broken_reason": ""
-      },
-      "night_watch_lockup": {
-        "id": "night_watch_lockup",
-        "title": "Night Watch Lockup",
-        "description": "Lock up or close an exterior portal during evening watch (19:00-23:59).",
-        "type": "habit",
-        "current": 0,
-        "best": 0,
-        "violated_today": false,
-        "completed_today": false,
-        "last_updated": "2026-12-16T19:27:34.188868+00:00",
-        "last_broken_reason": ""
-      },
-      "morning_ritual": {
-        "id": "morning_ritual",
-        "title": "Morning Spark",
-        "description": "Trigger morning household activity or appliance power between 05:30 and 10:30.",
-        "type": "habit",
-        "current": 0,
-        "best": 0,
-        "violated_today": false,
-        "completed_today": false,
-        "last_updated": "2026-12-16T19:27:34.188868+00:00",
-        "last_broken_reason": ""
-      }
-    },
-    "quests": {
-      "active": [
+    "setup": {
+      "operating_mode": "lite",
+      "conversation_agent_id": "",
+      "available_agents": [
         {
-          "id": "core_portal_patrol",
-          "source": "core",
-          "title": "Portal Patrol",
-          "flavor": "Open or close household doors, windows, or gates 3 times within an hour.",
-          "xp": 100,
-          "rarity": "common",
-          "rule": {
-            "primitive": "count_in_window",
-            "domain": "binary_sensor",
-            "device_classes": [
-              "door",
-              "window",
-              "occupancy"
-            ],
-            "to_states": [
-              "on",
-              "off"
-            ],
-            "count": 3,
-            "window_sec": 3600
-          },
-          "progress": {
-            "current": 0,
-            "target": 3
-          },
-          "expires_at": null
-        },
-        {
-          "id": "core_fortress_sealed",
-          "source": "core",
-          "title": "Bastion Under Lock",
-          "flavor": "Keep a smart lock secured continuously for 60 minutes.",
-          "xp": 150,
-          "rarity": "uncommon",
-          "rule": {
-            "primitive": "duration_exceeded",
-            "domain": "lock",
-            "target_state": "locked",
-            "duration_sec": 3600
-          },
-          "progress": {
-            "current": 0,
-            "target": 1
-          },
-          "expires_at": null
-        },
-        {
-          "id": "core_dawn_chronicle",
-          "source": "core",
-          "title": "Dawn Awakens",
-          "flavor": "Record a household doorway, climate, or power change during early morning hours.",
-          "xp": 120,
-          "rarity": "common",
-          "rule": {
-            "primitive": "time_window_event",
-            "domains": [
-              "binary_sensor",
-              "cover",
-              "climate",
-              "lock",
-              "sensor"
-            ],
-            "start_time": "05:30",
-            "end_time": "10:30"
-          },
-          "progress": {
-            "current": 0,
-            "target": 1
-          },
-          "expires_at": null
-        },
-        {
-          "id": "core_climate_harmony",
-          "source": "core",
-          "title": "Draft Discipline",
-          "flavor": "Adjust or run climate comfort while exterior doors or windows stand closed.",
-          "xp": 175,
-          "rarity": "rare",
-          "rule": {
-            "primitive": "state_correlation",
-            "primary_domain": "climate",
-            "primary_not_states": [
-              "unavailable",
-              "unknown"
-            ],
-            "secondary_domain": "binary_sensor",
-            "secondary_device_classes": [
-              "door",
-              "window"
-            ],
-            "secondary_state": "off"
-          },
-          "progress": {
-            "current": 0,
-            "target": 1
-          },
-          "expires_at": null
-        },
-        {
-          "id": "core_keeper_of_keys",
-          "source": "core",
-          "title": "Three-Night Watch",
-          "flavor": "Maintain any household habit or avoidance streak for 3 consecutive days.",
-          "xp": 250,
-          "rarity": "epic",
-          "rule": {
-            "primitive": "streak_days",
-            "streak_id": "any",
-            "target_days": 3
-          },
-          "progress": {
-            "current": 0,
-            "target": 3
-          },
-          "expires_at": null
+          "id": "conversation.home_assistant",
+          "name": "Home Assistant",
+          "platform": "home_assistant",
+          "kind": "built_in",
+          "hint": "Built-in HA Intent Pipeline (No Generative LLM)"
         }
       ],
-      "unlocked": []
+      "narrator_persona": "observant_home",
+      "custom_persona_prompt": "",
+      "chronicle_chime_in": true,
+      "auto_cast_appliances": true,
+      "daily_llm_cap": 40,
+      "global_banter_cooldown_min": 15,
+      "per_entity_cooldown_min": 30,
+      "batch_window_sec": 45,
+      "recommended_entity_ids": [
+        "weather.forge_hacs_showcase"
+      ],
+      "selectable_entities": [
+        {
+          "entity_id": "weather.forge_hacs_showcase",
+          "label": "Forge HACS Showcase — Sky Watcher (weather.forge_hacs_showcase)",
+          "selected": false,
+          "recommended": true
+        },
+        {
+          "entity_id": "sensor.backup_backup_manager_state",
+          "label": "Backup Backup Manager state — Watt Watcher (sensor.backup_backup_manager_state)",
+          "selected": false,
+          "recommended": false
+        },
+        {
+          "entity_id": "sensor.backup_last_attempted_automatic_backup",
+          "label": "Backup Last attempted automatic backup — Watt Watcher (sensor.backup_last_attempted_automatic_backup)",
+          "selected": false,
+          "recommended": false
+        },
+        {
+          "entity_id": "sensor.backup_last_successful_automatic_backup",
+          "label": "Backup Last successful automatic backup — Watt Watcher (sensor.backup_last_successful_automatic_backup)",
+          "selected": false,
+          "recommended": false
+        },
+        {
+          "entity_id": "sensor.backup_last_successful_automatic_backup_size",
+          "label": "Backup Last successful automatic backup size — Watt Watcher (sensor.backup_last_successful_automatic_backup_size)",
+          "selected": false,
+          "recommended": false
+        },
+        {
+          "entity_id": "sensor.backup_next_scheduled_automatic_backup",
+          "label": "Backup Next scheduled automatic backup — Watt Watcher (sensor.backup_next_scheduled_automatic_backup)",
+          "selected": false,
+          "recommended": false
+        }
+      ],
+      "tracked_entities": {},
+      "custom_cast_members": [],
+      "cast_members": [],
+      "setup_banner_dismissed": false
     },
-    "group_chat": [],
-    "almanac_today": [],
-    "weekly_recap": null
+    "budget": {
+      "date": "2026-12-31",
+      "daily_cap": 40,
+      "llm_calls_used": 0,
+      "remaining": 40,
+      "quiet_hours_active": true,
+      "last_banter_ts": null
+    },
+    "group_chat": [
+      {
+        "id": "welcome_chronicle",
+        "thread_id": "thread_boot",
+        "ts": "2026-12-31T23:23:40.148916+00:00",
+        "sender_type": "chronicle",
+        "sender_entity": null,
+        "sender_name": "The House",
+        "sender_role": "Observant Home",
+        "avatar": "mdi:home-heart",
+        "accent_color": "",
+        "message": "My group chat is open. As appliances cycle on, doors open, and thermostats push back, their banter will stream right here — or tap the chat-plus icon anytime for a live roll call.",
+        "trigger_context": "House online",
+        "is_roast": false,
+        "dismissed": false
+      }
+    ]
   }
 }
