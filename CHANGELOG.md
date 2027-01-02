@@ -4,6 +4,12 @@ All notable changes to **HomeChronicle** (`home-chronicle` / `custom_components/
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2027-01-02
+
+- **Right-Aligned 2-Row Initiate Prompt, Human Chat Bubbles & Tappable Trigger Event Details Modal:** Upgrades the header into a 2-row grid with a double-size **Initiate Prompt (`mdi:forum-plus-outline`)** button, renders caller-submitted custom prompt topics as **Human** group-chat bubbles (`sender_type: "person"`, `sender_role: "Human"` with scaled `person.*` avatar or `mdi:account`), and makes every thread's `⚡` trigger pill open a read-only **Trigger Event Details** `<dialog>` modal showing untruncated context, timestamps, engine source, batched device transitions with live `Now:` comparison + More-Info taps, and thread participants.
+- **Sentence-Aware Banter Length & Manual-Only `person.*` Rivals:** Gives quips `180`–`280` characters of sentence-finishing wiggle room with clean last-sentence truncation, and adds optional **manual-only `person.*` rival chips** inside **Edit Cast Personality** (never auto-assigned and never impersonated).
+- **In-Drawer Banter & Roast Privacy + Full Two-Way Integration Options Sync:** Adds per-user & Admin **Banter & Roast Privacy** dropdowns directly inside the card's Settings Drawer (`update_person_privacy` with strict self-only non-admin ACLs), exposes `off` House Voice + daily LLM cap, cooldowns, batching window, and configurable `3–30s` LLM timeout (`15s` default) in the setup modal, and synchronizes all settings two-way between the card and `OptionsFlow` (`ConfigEntry`).
+
 ## [1.0.5] - 2027-01-02
 
 - **Header Pill Reordering & Embedded Cast Grid Chevron:** Places the **AI / Local** status pill to the left of the **House Voice** pill and embeds the collapsible Cast Grid chevron directly inside the House Voice pill whenever Cast Grid access is enabled.

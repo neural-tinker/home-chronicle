@@ -1,6 +1,6 @@
 /*!
  * HomeChronicle (home-chronicle)
- * @version 1.0.5
+ * @version 1.0.6
  * @author neural-tinker
  * @license MIT
  * Copyright (c) 2027 neural-tinker
@@ -10,7 +10,7 @@
 const CARD_TAG = "home-chronicle";
 const EDITOR_TAG = `${CARD_TAG}-editor`;
 const CARD_TITLE = "HomeChronicle";
-const CARD_VERSION = "1.0.5";
+const CARD_VERSION = "1.0.6";
 const CARD_DESCRIPTION =
   "Household appliance group chat moderated in first person by your home itself.";
 const DOMAIN = "home_chronicle";
@@ -20,9 +20,24 @@ const SETUP_BANNER_DISMISSED_KEY = `${STORAGE_PREFIX}_setup_banner_dismissed`;
 const ASSET_BASE_URL = `/${DOMAIN}_static/assets`;
 const SAVE_DEBOUNCE_MS = 400;
 const HOUSE_AVATAR_ICON = "mdi:home-heart";
+const PERSON_DEFAULT_AVATAR_ICON = "mdi:account";
+const HUMAN_ROLE_LABEL = "Human";
 const MAX_CAST_PERSONALITIES = 25;
 const MAX_CAST_RIVALS_CHARS = 160;
 const MAX_PROMPT_TOPIC_CHARS = 160;
+
+const PERSON_PRIVACY_OPTIONS = Object.freeze([
+  { value: "dashboard_only", label: "Not Roastable (Friendly Context)" },
+  { value: "roast_me", label: "Roastable (Playful Banter Opt-In)" },
+  { value: "ghost", label: "Ghost (Never Mentioned)" },
+]);
+
+const BANTER_SOURCE_LABELS = Object.freeze({
+  full: "Assist / LLM Banter",
+  lite: "Built-in Local Banter",
+  prompt: "Household Prompt",
+  roll_call: "Household Roll Call",
+});
 
 // Populated automatically by `/ha publish` if `frontend/assets/*` exists
 const INLINE_ASSETS = Object.freeze({});
@@ -229,6 +244,16 @@ function isDisallowedCastEntity(entityId) {
 
 const FALLBACK_DEMO_STATE = Object.freeze({
   revision: 1,
+  caller_person: {
+    has_user: false,
+    user_id: null,
+    person_entity_id: null,
+    name: "",
+    role: HUMAN_ROLE_LABEL,
+    avatar: PERSON_DEFAULT_AVATAR_ICON,
+    avatar_image: "",
+  },
+  person_privacy_entries: [],
   house: {
     name: "The House",
     operating_mode: "lite",
@@ -261,6 +286,7 @@ const FALLBACK_DEMO_STATE = Object.freeze({
     global_banter_cooldown_min: 15,
     per_entity_cooldown_min: 30,
     batch_window_sec: 45,
+    llm_timeout_sec: 15,
     recommended_entity_ids: [
       "climate.living_room",
       "binary_sensor.kitchen_fridge",
@@ -268,6 +294,7 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       "sensor.washer_power",
     ],
     selectable_entities: [],
+    household_persons: [],
     cast_members: [
       {
         entity_id: "climate.living_room",
@@ -343,6 +370,8 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       message:
         "My group chat is open. Every major appliance under my roof has opinions — and very little filter.",
       trigger_context: "House online",
+      trigger_events: [],
+      banter_source: "lite",
       ts: "Today",
       is_roast: false,
       dismissed: false,
@@ -357,7 +386,24 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       avatar: "mdi:door",
       accent_color: "#5e35b1",
       message: "Swung wide open! Letting a crisp breeze roll right into the living room.",
-      trigger_context: "Patio Door → open",
+      trigger_context: "Patio Door → on from off",
+      trigger_events: [
+        {
+          entity_id: "binary_sensor.patio_door",
+          alias: "Patio Door",
+          domain: "binary_sensor",
+          device_class: "door",
+          from_state: "off",
+          to_state: "on",
+          event_kind: "state_change",
+          watts: null,
+          setpoint: "",
+          burst_count: 1,
+          summary: "Patio Door → on from off",
+          ts: "Today",
+        },
+      ],
+      banter_source: "lite",
       ts: "Today",
       is_roast: false,
       dismissed: false,
@@ -373,7 +419,24 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       accent_color: "#fb8c00",
       message:
         "Seriously?! I just got this room to 71° — close that door before my ductwork stages a walkout!",
-      trigger_context: "Patio Door → open",
+      trigger_context: "Patio Door → on from off",
+      trigger_events: [
+        {
+          entity_id: "binary_sensor.patio_door",
+          alias: "Patio Door",
+          domain: "binary_sensor",
+          device_class: "door",
+          from_state: "off",
+          to_state: "on",
+          event_kind: "state_change",
+          watts: null,
+          setpoint: "",
+          burst_count: 1,
+          summary: "Patio Door → on from off",
+          ts: "Today",
+        },
+      ],
+      banter_source: "lite",
       ts: "Today",
       is_roast: false,
       dismissed: false,
@@ -384,6 +447,39 @@ const FALLBACK_DEMO_STATE = Object.freeze({
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 let haSelectorWarmPromise = null;
 let lastHydratedChronicleSnapshot = null;
+let lastHydratedChronicleUserId = null;
+
+function getHydratedSnapshotUserKey(hass) {
+  return String(hass?.user?.id || "__anon__");
+}
+
+function readHydratedChronicleSnapshot(hass) {
+  if (!lastHydratedChronicleSnapshot) return null;
+  if (lastHydratedChronicleUserId !== getHydratedSnapshotUserKey(hass)) {
+    return null;
+  }
+  return lastHydratedChronicleSnapshot;
+}
+
+function writeHydratedChronicleSnapshot(hass, snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || !snapshot.house) return;
+  const userKey = getHydratedSnapshotUserKey(hass);
+  const prevRev =
+    lastHydratedChronicleUserId === userKey
+      ? Number(lastHydratedChronicleSnapshot?.revision) || 0
+      : 0;
+  const nextRev = Number(snapshot.revision) || 0;
+  if (
+    lastHydratedChronicleSnapshot &&
+    lastHydratedChronicleUserId === userKey &&
+    nextRev > 0 &&
+    prevRev > nextRev
+  ) {
+    return;
+  }
+  lastHydratedChronicleSnapshot = deepClone(snapshot);
+  lastHydratedChronicleUserId = userKey;
+}
 
 function readLocalSetupBannerDismissed() {
   try {
@@ -633,6 +729,158 @@ function formatShortTimestamp(rawTs) {
   } catch (_) {
     return str.slice(11, 16);
   }
+}
+
+function formatFullTimestamp(rawTs) {
+  const str = String(rawTs || "").trim();
+  if (!str) return "";
+  if (!str.includes("T")) return str.slice(0, 40);
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return str.slice(0, 24);
+  try {
+    return dt.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch (_) {
+    return str.slice(0, 19).replace("T", " ");
+  }
+}
+
+function resolveSafePersonAvatarUrl(rawUrl, hass = null) {
+  const text = String(rawUrl || "").trim();
+  if (!text) return "";
+  const lower = text.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:text/") ||
+    text.startsWith("//")
+  ) {
+    return "";
+  }
+  if (lower.startsWith("data:image/")) {
+    return text.slice(0, 4096);
+  }
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    return text.slice(0, 512);
+  }
+  if (!text.startsWith("/")) {
+    return "";
+  }
+  if (hass && typeof hass.hassUrl === "function") {
+    try {
+      const resolved = hass.hassUrl(text);
+      if (typeof resolved === "string" && resolved.length > 0) {
+        return resolved;
+      }
+    } catch (_) {}
+  }
+  return text.slice(0, 512);
+}
+
+function isPersonEntrySelfForHass(entry, hass, callerPerson = null) {
+  if (!entry || !entry.entity_id) return false;
+  const activeUid = String(hass?.user?.id || "").trim();
+  const activeNameLow = String(hass?.user?.name || "").trim().toLowerCase();
+  const entId = String(entry.entity_id).trim();
+  const st = hass?.states?.[entId];
+  const attrUid = String(st?.attributes?.user_id || "").trim();
+
+  if (activeUid) {
+    if (attrUid) {
+      return attrUid === activeUid;
+    }
+    if (
+      callerPerson &&
+      String(callerPerson.user_id || "").trim() === activeUid &&
+      String(callerPerson.person_entity_id || "").trim() === entId
+    ) {
+      return true;
+    }
+    if (activeNameLow) {
+      const fnLow = String(st?.attributes?.friendly_name || entry.name || "")
+        .trim()
+        .toLowerCase();
+      if (fnLow && fnLow === activeNameLow) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return Boolean(entry.is_self);
+}
+
+function collectPersonPrivacyEntriesForCaller(chronicleState, hass, isAdmin = false) {
+  const rawList = Array.isArray(chronicleState?.person_privacy_entries)
+    ? chronicleState.person_privacy_entries
+    : [];
+  const callerPerson = chronicleState?.caller_person || null;
+  const entries = [];
+  const seen = new Set();
+
+  for (const item of rawList) {
+    if (!item || !item.entity_id) continue;
+    const entId = String(item.entity_id).trim();
+    if (!entId.startsWith("person.") || seen.has(entId)) continue;
+    seen.add(entId);
+    const st = hass?.states?.[entId];
+    const isSelf = isPersonEntrySelfForHass(item, hass, callerPerson);
+    if (!isAdmin && !isSelf) continue;
+    const liveName = String(st?.attributes?.friendly_name || item.name || entId).trim();
+    const livePic = resolveSafePersonAvatarUrl(
+      st?.attributes?.entity_picture || item.entity_picture || item.avatar_image || "",
+      hass
+    );
+    const rawIcon = String(st?.attributes?.icon || item.avatar || "").trim();
+    entries.push({
+      entity_id: entId,
+      name: liveName,
+      tier: PERSON_PRIVACY_OPTIONS.some((o) => o.value === item.tier)
+        ? item.tier
+        : "dashboard_only",
+      avatar: rawIcon.startsWith("mdi:") ? rawIcon : PERSON_DEFAULT_AVATAR_ICON,
+      avatar_image: livePic,
+      is_self: isSelf,
+    });
+  }
+
+  // Fallback to live `person.*` states strictly before backend WS snapshot hydrates (or in static sandbox)
+  if (
+    !chronicleState?.house &&
+    entries.length === 0 &&
+    hass?.states &&
+    typeof hass.states === "object"
+  ) {
+    for (const [entId, st] of Object.entries(hass.states)) {
+      if (!entId.startsWith("person.") || seen.has(entId)) continue;
+      const candidate = {
+        entity_id: entId,
+        name: String(st?.attributes?.friendly_name || entId).trim(),
+      };
+      const isSelf = isPersonEntrySelfForHass(candidate, hass, callerPerson);
+      if (!isAdmin && !isSelf) continue;
+      seen.add(entId);
+      const rawIcon = String(st?.attributes?.icon || "").trim();
+      entries.push({
+        entity_id: entId,
+        name: candidate.name,
+        tier: "dashboard_only",
+        avatar: rawIcon.startsWith("mdi:") ? rawIcon : PERSON_DEFAULT_AVATAR_ICON,
+        avatar_image: resolveSafePersonAvatarUrl(st?.attributes?.entity_picture || "", hass),
+        is_self: isSelf,
+      });
+    }
+  }
+
+  entries.sort((a, b) => {
+    if (a.is_self !== b.is_self) return a.is_self ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  return entries;
 }
 
 function ensureHaSelectorLoaded() {
@@ -1354,7 +1602,11 @@ class HomeChronicleCardEditor extends HTMLElement {
     this._config = deepClone(DEFAULT_CONFIG);
     this._hass = null;
     this._lovelace = null;
+    this._chronicleState = null;
+    this._standaloneWsFetched = false;
     this._rendered = false;
+    this._pendingPrivacyRender = false;
+    this._lastPersonStatesSig = "";
     this._hapticsBound = false;
     this._lastSelectionHaptic = 0;
   }
@@ -1402,11 +1654,95 @@ class HomeChronicleCardEditor extends HTMLElement {
     return Boolean(this._config?.admin_lock) && !this._isCurrentUserAdmin();
   }
 
+  set chronicleState(state) {
+    this._chronicleState = state && typeof state === "object" ? state : null;
+    if (this._rendered) {
+      this._renderPersonPrivacyControls();
+      this._syncAdminLockVisibility();
+    }
+  }
+
+  get chronicleState() {
+    return this._chronicleState;
+  }
+
+  _maybeHydrateStandaloneState() {
+    const inLiveDrawer =
+      this.dataset.role === "live-editor" || this.dataset.liveDrawer === "true";
+    if (
+      inLiveDrawer ||
+      this._standaloneWsFetched ||
+      !this._hass ||
+      typeof this._hass.callWS !== "function"
+    ) {
+      return;
+    }
+    this._standaloneWsFetched = true;
+    const requestedUserKey = getHydratedSnapshotUserKey(this._hass);
+    Promise.resolve(
+      this._hass.callWS({
+        type: `${DOMAIN}/get_state`,
+        include_roasts: true,
+      })
+    )
+      .then((snapshot) => {
+        if (getHydratedSnapshotUserKey(this._hass) !== requestedUserKey) {
+          return;
+        }
+        if (snapshot && typeof snapshot === "object" && snapshot.house) {
+          this._chronicleState = snapshot;
+          writeHydratedChronicleSnapshot(this._hass, snapshot);
+          if (this._rendered) {
+            this._renderPersonPrivacyControls();
+            this._syncAdminLockVisibility();
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  _computeWatchedPersonSig(hass) {
+    if (!hass?.states) return "";
+    const stateSource = this._chronicleState || readHydratedChronicleSnapshot(hass);
+    const rawEntries = Array.isArray(stateSource?.person_privacy_entries)
+      ? stateSource.person_privacy_entries
+      : [];
+    const parts = [];
+    for (const item of rawEntries) {
+      const eid = String(item?.entity_id || "");
+      if (!eid.startsWith("person.")) continue;
+      const st = hass.states[eid];
+      const attrs = st?.attributes || {};
+      parts.push(
+        `${eid}:${attrs.friendly_name || ""}:${attrs.icon || ""}:${attrs.entity_picture || ""}:${attrs.user_id || ""}`
+      );
+    }
+    return parts.join("|");
+  }
+
   set hass(hass) {
     const prevAdmin = this._hass?.user?.is_admin;
     const prevUserId = this._hass?.user?.id;
     this._hass = hass;
-    if (this._rendered && (prevAdmin !== hass?.user?.is_admin || prevUserId !== hass?.user?.id)) {
+    if (prevUserId !== hass?.user?.id) {
+      const inLiveDrawer =
+        this.dataset.role === "live-editor" || this.dataset.liveDrawer === "true";
+      if (!inLiveDrawer) {
+        this._standaloneWsFetched = false;
+        this._chronicleState = readHydratedChronicleSnapshot(hass);
+      }
+    }
+    this._maybeHydrateStandaloneState();
+    const nextPersonSig = this._computeWatchedPersonSig(hass);
+    const personSigChanged = nextPersonSig !== this._lastPersonStatesSig;
+    this._lastPersonStatesSig = nextPersonSig;
+    if (
+      this._rendered &&
+      (prevAdmin !== hass?.user?.is_admin ||
+        prevUserId !== hass?.user?.id ||
+        personSigChanged)
+    ) {
+      this._renderPersonPrivacyControls();
       this._syncAdminLockVisibility();
     }
   }
@@ -1468,6 +1804,7 @@ class HomeChronicleCardEditor extends HTMLElement {
         }
         .admin-lock-row[hidden],
         .cast-studio-callout[hidden],
+        .person-privacy-section[hidden],
         .control-row[hidden],
         .editor-footer[hidden] {
           display: none !important;
@@ -1525,6 +1862,78 @@ class HomeChronicleCardEditor extends HTMLElement {
           flex-direction: column;
           gap: 14px;
           padding: 4px 0;
+        }
+        .editor-root:empty {
+          display: none;
+        }
+        .person-privacy-section {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          margin-top: 12px;
+          padding: 10px 11px;
+          border-radius: 9px;
+          border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.14)));
+          background: var(--secondary-background-color, #f5f5f5);
+        }
+        .person-privacy-header {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 13px;
+          font-weight: 600;
+          color: var(--primary-text-color, #212121);
+        }
+        .person-privacy-header ha-icon {
+          color: var(--primary-color, #03a9f4);
+        }
+        .person-privacy-hint {
+          font-size: 11.5px;
+          line-height: 1.36;
+          color: var(--secondary-text-color, #727272);
+        }
+        .person-privacy-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .person-privacy-ident {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          min-width: 0;
+        }
+        .person-privacy-avatar {
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          overflow: hidden;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, var(--ha-card-background, #ffffff));
+          border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 36%, var(--divider-color, rgba(0, 0, 0, 0.14)));
+          color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .person-privacy-avatar ha-icon {
+          --mdc-icon-size: 14px;
+        }
+        .person-privacy-avatar-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+          border-radius: 50%;
+        }
+        .person-self-tag {
+          font-size: 10.5px;
+          font-weight: 700;
+          padding: 1px 6px;
+          border-radius: 999px;
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+          color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
         }
         .control-row {
           display: flex;
@@ -1596,6 +2005,7 @@ class HomeChronicleCardEditor extends HTMLElement {
           display: flex;
           justify-content: flex-end;
           padding-top: 8px;
+          margin-top: 8px;
           border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
         }
         .reset-btn {
@@ -1624,7 +2034,7 @@ class HomeChronicleCardEditor extends HTMLElement {
         <label
           class="admin-lock-label"
           for="ctrl-admin_lock"
-          title="When checked, non-admin users cannot access card settings and the Settings Gear hides"
+          title="When checked, non-admin users cannot access card settings and the Settings Gear hides unless personal settings exist"
         >
           <ha-icon icon="mdi:shield-lock-outline" aria-hidden="true"></ha-icon>
           <span>Admin Lock</span>
@@ -1654,6 +2064,7 @@ class HomeChronicleCardEditor extends HTMLElement {
         </button>
       </div>
       <div class="editor-root" data-role="editor-controls"></div>
+      <div class="person-privacy-section" data-role="person-privacy-section" hidden></div>
       <div class="editor-footer" data-role="editor-footer">
         <button
           type="button"
@@ -1802,8 +2213,175 @@ class HomeChronicleCardEditor extends HTMLElement {
       this._resetToDefaults();
     });
 
+    const privacySectionEl = this.shadowRoot.querySelector('[data-role="person-privacy-section"]');
+    privacySectionEl?.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (
+          this._pendingPrivacyRender &&
+          this.isConnected &&
+          privacySectionEl &&
+          !privacySectionEl.matches(":focus-within")
+        ) {
+          this._pendingPrivacyRender = false;
+          this._renderPersonPrivacyControls();
+          this._syncAdminLockVisibility();
+        }
+      }, 0);
+    });
+
     this._rendered = true;
+    this._renderPersonPrivacyControls();
     this._syncAdminLockVisibility();
+  }
+
+  _renderPersonPrivacyControls() {
+    if (!this._rendered || !this.shadowRoot) return;
+    const sectionEl = this.shadowRoot.querySelector('[data-role="person-privacy-section"]');
+    if (!sectionEl) return;
+
+    // Defer DOM rebuild while user is actively interacting with a privacy `<select>`
+    if (
+      typeof sectionEl.matches === "function" &&
+      sectionEl.matches(":focus-within")
+    ) {
+      this._pendingPrivacyRender = true;
+      return;
+    }
+    this._pendingPrivacyRender = false;
+
+    const isAdminCaller = this._isCurrentUserAdmin();
+    const stateSource = this._chronicleState || readHydratedChronicleSnapshot(this._hass);
+    const entries = collectPersonPrivacyEntriesForCaller(
+      stateSource,
+      this._hass,
+      isAdminCaller
+    );
+
+    sectionEl.replaceChildren();
+    if (entries.length === 0) {
+      sectionEl.hidden = true;
+      return;
+    }
+
+    const header = document.createElement("div");
+    header.className = "person-privacy-header";
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = "Banter & Roast Privacy";
+    header.append(createIcon("mdi:account-heart-outline"), titleSpan);
+
+    const hint = document.createElement("div");
+    hint.className = "person-privacy-hint";
+    hint.textContent = isAdminCaller
+      ? "Set whether appliances may playfully roast household members, mention them only as friendly context, or ghost-quarantine them:"
+      : "Choose whether appliances may include you in playful roast banter:";
+
+    const listWrap = document.createElement("div");
+    listWrap.className = "person-privacy-list";
+
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      row.className = "control-row person-privacy-row";
+      row.dataset.scope = entry.is_self ? "user" : "card";
+      row.dataset.adminOnly = entry.is_self ? "false" : "true";
+      row.dataset.personEntityId = entry.entity_id;
+
+      const ctrlId = `ctrl-privacy-${entry.entity_id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+      const rowHeader = document.createElement("div");
+      rowHeader.className = "control-header";
+
+      const ident = document.createElement("div");
+      ident.className = "person-privacy-ident";
+
+      const avatarBox = document.createElement("span");
+      avatarBox.className = "person-privacy-avatar";
+      if (entry.avatar_image) {
+        const img = document.createElement("img");
+        img.className = "person-privacy-avatar-img";
+        img.src = entry.avatar_image;
+        img.alt = "";
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          avatarBox.replaceChildren(createIcon(entry.avatar));
+        });
+        avatarBox.appendChild(img);
+      } else {
+        avatarBox.appendChild(createIcon(entry.avatar));
+      }
+
+      const label = document.createElement("label");
+      label.setAttribute("for", ctrlId);
+      label.textContent = entry.name;
+      ident.append(avatarBox, label);
+
+      if (entry.is_self) {
+        const youTag = document.createElement("span");
+        youTag.className = "person-self-tag";
+        youTag.textContent = "You";
+        ident.appendChild(youTag);
+      }
+
+      rowHeader.appendChild(ident);
+
+      const select = document.createElement("select");
+      select.id = ctrlId;
+      select.dataset.personPrivacyId = entry.entity_id;
+      select.dataset.scope = entry.is_self ? "user" : "card";
+      for (const opt of PERSON_PRIVACY_OPTIONS) {
+        const optionEl = document.createElement("option");
+        optionEl.value = opt.value;
+        optionEl.textContent = opt.label;
+        select.appendChild(optionEl);
+      }
+      select.value = entry.tier;
+
+      let prevVal = entry.tier;
+      select.addEventListener("change", async () => {
+        const nextTier = select.value;
+        this._haptic("selection");
+        const ok = await this._persistPersonPrivacyTier(entry.entity_id, nextTier);
+        if (!ok) {
+          select.value = prevVal;
+          this._haptic("failure");
+        } else {
+          prevVal = nextTier;
+        }
+      });
+
+      row.append(rowHeader, select);
+      listWrap.appendChild(row);
+    }
+
+    sectionEl.append(header, hint, listWrap);
+    sectionEl.hidden = false;
+  }
+
+  async _persistPersonPrivacyTier(entityId, tier) {
+    if (!this._hass || typeof this._hass.callWS !== "function") {
+      return false;
+    }
+    try {
+      const res = await this._hass.callWS({
+        type: `${DOMAIN}/mutate`,
+        action: "update_person_privacy",
+        payload: { entity_id: entityId, tier },
+        op_id: `privacy_${entityId}_${Date.now()}`,
+      });
+      if (res && res.state && res.state.house) {
+        this._chronicleState = res.state;
+        writeHydratedChronicleSnapshot(this._hass, res.state);
+        this.dispatchEvent(
+          new CustomEvent("home-chronicle-privacy-updated", {
+            detail: { state: res.state },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+      this._haptic("success");
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   _syncAdminLockVisibility() {
@@ -1821,12 +2399,29 @@ class HomeChronicleCardEditor extends HTMLElement {
       castCallout.hidden = !isAdminVisible || !inLiveDrawer;
     }
     const restrictToUserOnly = this._isRestrictedNonAdmin();
+    const editorRoot = this.shadowRoot.querySelector('[data-role="editor-controls"]');
     for (const row of this.shadowRoot.querySelectorAll(".control-row")) {
       if (row.dataset.adminOnly === "true" && !isAdminCaller) {
         row.hidden = true;
       } else {
         row.hidden = restrictToUserOnly && row.dataset.scope !== "user";
       }
+    }
+    if (editorRoot) {
+      const hasVisibleSchemaRow = Array.from(
+        editorRoot.querySelectorAll(".control-row")
+      ).some((r) => !r.hidden);
+      editorRoot.style.display = hasVisibleSchemaRow ? "" : "none";
+    }
+    const privacySection = this.shadowRoot.querySelector(
+      '[data-role="person-privacy-section"]'
+    );
+    if (privacySection) {
+      const visiblePrivacyRows = Array.from(
+        privacySection.querySelectorAll(".person-privacy-row")
+      ).some((r) => !r.hidden);
+      privacySection.hidden = !visiblePrivacyRows;
+      privacySection.style.marginTop = restrictToUserOnly ? "0" : "";
     }
     const footer = this.shadowRoot.querySelector('[data-role="editor-footer"]');
     if (footer) {
@@ -2326,21 +2921,34 @@ class HomeChronicleCard extends HTMLElement {
       ? this._chronicleState.setup.cast_members
       : [];
     const trackedMap = this._chronicleState?.setup?.tracked_entities;
+    const privacyList = Array.isArray(this._chronicleState?.person_privacy_entries)
+      ? this._chronicleState.person_privacy_entries
+      : [];
+    const chatList = Array.isArray(this._chronicleState?.group_chat)
+      ? this._chronicleState.group_chat
+      : [];
     const seen = new Set(baseIds);
-    for (const item of castList) {
-      const eid = String(item?.entity_id || "").trim();
+    const addId = (raw) => {
+      const eid = String(raw || "").trim();
       if (eid && !seen.has(eid)) {
         seen.add(eid);
         baseIds.push(eid);
       }
+    };
+    for (const item of castList) {
+      addId(item?.entity_id);
     }
     if (trackedMap && typeof trackedMap === "object") {
       for (const rawKey of Object.keys(trackedMap)) {
-        const eid = String(rawKey || "").trim();
-        if (eid && !seen.has(eid)) {
-          seen.add(eid);
-          baseIds.push(eid);
-        }
+        addId(rawKey);
+      }
+    }
+    for (const p of privacyList) {
+      addId(p?.entity_id);
+    }
+    for (const msg of chatList) {
+      if (msg?.sender_type === "person" && msg?.sender_entity) {
+        addId(msg.sender_entity);
       }
     }
     return baseIds;
@@ -2387,11 +2995,18 @@ class HomeChronicleCard extends HTMLElement {
       }
     }
 
+    const userIdChanged = Boolean(prevHass && prevHass.user?.id !== hass?.user?.id);
     const userOrRoleChanged =
       !prevHass ||
-      prevHass.user?.id !== hass?.user?.id ||
+      userIdChanged ||
       prevHass.user?.is_admin !== hass?.user?.is_admin;
     if (userOrRoleChanged) {
+      if (userIdChanged) {
+        const cachedForUser = readHydratedChronicleSnapshot(hass);
+        this._chronicleState = cachedForUser ? deepClone(cachedForUser) : null;
+        this._backendHydrated = Boolean(this._chronicleState);
+        this._wsHydrationSettled = Boolean(this._chronicleState);
+      }
       const inEditDialog = this._editPreview || this._isInsideEditDialog();
       const cardId = this._config?.card_id || "default";
       const effectiveLock = this._resolveEffectiveAdminLock(cardId, inEditDialog);
@@ -2457,13 +3072,14 @@ class HomeChronicleCard extends HTMLElement {
     this._localBannerDismissed =
       this._localBannerDismissed || readLocalSetupBannerDismissed();
 
+    const cachedSnapshot = readHydratedChronicleSnapshot(this._hass);
     if (
       !this._backendHydrated &&
-      lastHydratedChronicleSnapshot &&
+      cachedSnapshot &&
       !this._editPreview &&
       !this._isInsideEditDialog()
     ) {
-      this._chronicleState = deepClone(lastHydratedChronicleSnapshot);
+      this._chronicleState = deepClone(cachedSnapshot);
       this._backendHydrated = true;
       this._wsHydrationSettled = true;
     }
@@ -2673,6 +3289,9 @@ class HomeChronicleCard extends HTMLElement {
     const budget = state?.budget || {};
     const rawChat = Array.isArray(state?.group_chat) ? state.group_chat : [];
     const rawDismissed = Array.isArray(state?.dismissed_chat) ? state.dismissed_chat : [];
+    const privacyEntries = Array.isArray(state?.person_privacy_entries)
+      ? state.person_privacy_entries
+      : [];
     const hideRoasts = Boolean(this._config?.hide_roasts);
     const maxChat = Math.max(10, Math.min(50, Number(this._config?.max_chat_messages) || 30));
     const visibleChat = rawChat
@@ -2686,6 +3305,7 @@ class HomeChronicleCard extends HTMLElement {
       banner: `${this._statusBannerTone}:${this._statusBannerText}:${this._statusBannerUndoLabel}`,
       dismissed: Boolean(this._localBannerDismissed || setup.setup_banner_dismissed),
       isAdmin: this._isCurrentUserAdmin(),
+      hideGear: this._shouldHideGearForCaller(),
       promptBusy: Boolean(this._promptBanterInFlight),
       castExp: Boolean(this._castExpanded),
       showHid: Boolean(this._showHiddenMessages),
@@ -2702,6 +3322,17 @@ class HomeChronicleCard extends HTMLElement {
         cc: liveCast.length,
         ac: activeCount,
       },
+      pacing: [
+        setup.daily_llm_cap,
+        setup.global_banter_cooldown_min,
+        setup.per_entity_cooldown_min,
+        setup.batch_window_sec,
+        setup.llm_timeout_sec,
+      ],
+      privacy: privacyEntries.map((p) => {
+        const st = p?.entity_id ? this._hass?.states?.[p.entity_id] : null;
+        return `${p?.entity_id}:${p?.tier}:${st?.attributes?.entity_picture || p?.entity_picture || p?.avatar_image || ""}`;
+      }),
       budget: {
         r: budget.remaining,
         c: budget.daily_cap,
@@ -2709,7 +3340,13 @@ class HomeChronicleCard extends HTMLElement {
       cast: liveCast.map(
         (c) => `${c.entity_id}:${c.name}:${c.role}:${c.avatar}:${c.state}:${c.live_status}:${c.is_active}`
       ),
-      chat: visibleChat.map((m) => `${m.id}:${m.message}`),
+      chat: visibleChat.map((m) => {
+        const pPic =
+          m.sender_type === "person" && m.sender_entity
+            ? this._hass?.states?.[m.sender_entity]?.attributes?.entity_picture || ""
+            : "";
+        return `${m.id}:${m.message}:${m.trigger_context || ""}:${pPic}`;
+      }),
       hidChat: rawDismissed.map((m) => `${m.id}:${m.message}`),
     });
   }
@@ -2718,15 +3355,33 @@ class HomeChronicleCard extends HTMLElement {
     if (!snapshot || typeof snapshot !== "object" || !snapshot.house) {
       return;
     }
+    const currentRev = this._backendHydrated
+      ? Number(this._chronicleState?.revision) || 0
+      : 0;
+    const incomingRev = Number(snapshot.revision) || 0;
+    if (
+      !forceRender &&
+      this._backendHydrated &&
+      currentRev > 0 &&
+      incomingRev > 0 &&
+      incomingRev < currentRev
+    ) {
+      return;
+    }
     this._backendHydrated = true;
     this._wsHydrationSettled = true;
     this._chronicleState = snapshot;
-    lastHydratedChronicleSnapshot = deepClone(snapshot);
+    writeHydratedChronicleSnapshot(this._hass, snapshot);
     if (snapshot?.setup?.setup_banner_dismissed === true) {
       this._localBannerDismissed = true;
       writeLocalSetupBannerDismissed(true);
     }
     this._applyRemoteGlobalAdminLock();
+    const liveEditor = this.shadowRoot?.querySelector('[data-role="live-editor"]');
+    if (liveEditor) {
+      liveEditor.chronicleState = snapshot;
+    }
+    this._syncAdminLockUi();
     if (!this.isConnected || this._pickerPreviewMode) {
       return;
     }
@@ -2763,20 +3418,26 @@ class HomeChronicleCard extends HTMLElement {
       return;
     }
 
-    const includeRoasts = !this._config?.hide_roasts;
+    const requestedUserKey = getHydratedSnapshotUserKey(this._hass);
 
     if (!this._wsFetchedOnce) {
       this._wsFetchedOnce = true;
       Promise.resolve(
         this._hass.callWS({
           type: `${DOMAIN}/get_state`,
-          include_roasts: includeRoasts,
+          include_roasts: true,
         })
       )
         .then((snapshot) => {
+          if (getHydratedSnapshotUserKey(this._hass) !== requestedUserKey) {
+            return;
+          }
           this._handleIncomingBackendState(snapshot);
         })
         .catch(() => {
+          if (getHydratedSnapshotUserKey(this._hass) !== requestedUserKey) {
+            return;
+          }
           this._wsHydrationSettled = true;
           if (this.isConnected && !this._pickerPreviewMode) {
             this._renderContent();
@@ -2794,6 +3455,9 @@ class HomeChronicleCard extends HTMLElement {
       Promise.resolve(
         this._hass.connection.subscribeMessage(
           (eventState) => {
+            if (getHydratedSnapshotUserKey(this._hass) !== requestedUserKey) {
+              return;
+            }
             this._handleIncomingBackendState(eventState);
           },
           {
@@ -2860,11 +3524,26 @@ class HomeChronicleCard extends HTMLElement {
         base.setup.narrator_persona = String(personaSelect.state);
       }
       if (budgetSensor) {
-        base.house.operating_mode = String(budgetSensor.attributes?.operating_mode || "lite");
+        const attrs = budgetSensor.attributes || {};
+        base.house.operating_mode = String(attrs.operating_mode || "lite");
         base.setup.operating_mode = base.house.operating_mode;
         base.budget.remaining = Number(budgetSensor.state) || 0;
-        base.budget.daily_cap = Number(budgetSensor.attributes?.daily_cap) || 40;
-        base.budget.llm_calls_used = Number(budgetSensor.attributes?.calls_used) || 0;
+        base.budget.daily_cap =
+          Number(attrs.configured_daily_cap || attrs.daily_cap) || 40;
+        base.budget.llm_calls_used = Number(attrs.calls_used) || 0;
+        base.setup.daily_llm_cap = base.budget.daily_cap;
+        if (Number.isFinite(Number(attrs.global_banter_cooldown_min))) {
+          base.setup.global_banter_cooldown_min = Number(attrs.global_banter_cooldown_min);
+        }
+        if (Number.isFinite(Number(attrs.per_entity_cooldown_min))) {
+          base.setup.per_entity_cooldown_min = Number(attrs.per_entity_cooldown_min);
+        }
+        if (Number.isFinite(Number(attrs.batch_window_sec))) {
+          base.setup.batch_window_sec = Number(attrs.batch_window_sec);
+        }
+        if (Number.isFinite(Number(attrs.llm_timeout_sec))) {
+          base.setup.llm_timeout_sec = Number(attrs.llm_timeout_sec);
+        }
       }
       return base;
     }
@@ -4128,44 +4807,144 @@ class HomeChronicleCard extends HTMLElement {
       }
     };
 
-    for (const peer of this._setupDraftCast) {
-      if (!peer || peer.entity_id === member.entity_id) continue;
-      const peerName = String(peer.name || peer.default_name || peer.entity_id).trim();
-      if (!peerName) continue;
+    const appendRivalToggleChip = (containerEl, candidateName, iconName, imageUrl = "", isPersonChip = false) => {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = "rival-chip";
+      chip.className = isPersonChip ? "rival-chip person-rival-chip" : "rival-chip";
       chip.dataset.haptic = "light";
-      const peerIcon = String(
-        peer.custom_avatar || peer.assigned_icon || peer.avatar || "mdi:eye-outline"
-      );
+      if (isPersonChip) {
+        chip.dataset.personRival = "true";
+      }
+      if (imageUrl) {
+        const avatarSpan = document.createElement("span");
+        avatarSpan.className = "rival-chip-avatar";
+        const img = document.createElement("img");
+        img.className = "rival-chip-avatar-img";
+        img.src = imageUrl;
+        img.alt = "";
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          avatarSpan.replaceChildren(createIcon(iconName || PERSON_DEFAULT_AVATAR_ICON));
+        });
+        avatarSpan.appendChild(img);
+        chip.appendChild(avatarSpan);
+      } else {
+        chip.appendChild(createIcon(iconName || "mdi:eye-outline"));
+      }
       const chipLbl = document.createElement("span");
-      chipLbl.textContent = peerName;
-      chip.append(createIcon(peerIcon), chipLbl);
-      chip.title = `Toggle ${peerName} as a rival`;
+      chipLbl.textContent = candidateName;
+      chip.appendChild(chipLbl);
+      chip.title = isPersonChip
+        ? `Toggle ${candidateName} (Household Person — manual rival only)`
+        : `Toggle ${candidateName} as a rival`;
       chip.addEventListener("click", () => {
         const tokens = parseRivalTokens(rivalsInput.value);
         const existingIdx = tokens.findIndex(
-          (t) => t.toLowerCase() === peerName.toLowerCase()
+          (t) => t.toLowerCase() === candidateName.toLowerCase()
         );
         if (existingIdx >= 0) {
           tokens.splice(existingIdx, 1);
         } else {
-          tokens.push(peerName);
+          tokens.push(candidateName);
         }
         rivalsInput.value = tokens.join(", ").slice(0, MAX_CAST_RIVALS_CHARS);
         syncRivalChipsActive();
       });
-      rivalChipWrap.appendChild(chip);
-      rivalChipBtns.push({ name: peerName, btn: chip });
+      containerEl.appendChild(chip);
+      rivalChipBtns.push({ name: candidateName, btn: chip });
+    };
+
+    let applianceChipCount = 0;
+    for (const peer of this._setupDraftCast) {
+      if (!peer || peer.entity_id === member.entity_id) continue;
+      const peerName = String(peer.name || peer.default_name || peer.entity_id).trim();
+      if (!peerName) continue;
+      const peerIcon = String(
+        peer.custom_avatar || peer.assigned_icon || peer.avatar || "mdi:eye-outline"
+      );
+      appendRivalToggleChip(rivalChipWrap, peerName, peerIcon, "", false);
+      applianceChipCount += 1;
+    }
+
+    // Manual-only `person.*` rivals (excluding `ghost`-quarantined people; never auto-assigned)
+    const effectiveStateForRivals = this._resolveEffectiveState();
+    const backendPersons = Array.isArray(effectiveStateForRivals?.setup?.household_persons)
+      ? effectiveStateForRivals.setup.household_persons
+      : [];
+    const ghostPersonIds = new Set(
+      (Array.isArray(effectiveStateForRivals?.person_privacy_entries)
+        ? effectiveStateForRivals.person_privacy_entries
+        : []
+      )
+        .filter((p) => p?.tier === "ghost" && p?.entity_id)
+        .map((p) => String(p.entity_id))
+    );
+    const manualPersonCandidates = [];
+    const seenPersonIds = new Set();
+    for (const p of backendPersons) {
+      const pid = String(p?.entity_id || "").trim();
+      if (!pid.startsWith("person.") || p?.tier === "ghost" || ghostPersonIds.has(pid) || seenPersonIds.has(pid)) {
+        continue;
+      }
+      seenPersonIds.add(pid);
+      const st = this._hass?.states?.[pid];
+      const pName = String(st?.attributes?.friendly_name || p.name || pid).trim();
+      if (!pName) continue;
+      const pIcon = String(st?.attributes?.icon || p.avatar || "").trim();
+      const pImg = resolveSafePersonAvatarUrl(
+        st?.attributes?.entity_picture || p.entity_picture || p.avatar_image || "",
+        this._hass
+      );
+      manualPersonCandidates.push({
+        entity_id: pid,
+        name: pName,
+        avatar: pIcon.startsWith("mdi:") ? pIcon : PERSON_DEFAULT_AVATAR_ICON,
+        avatar_image: pImg,
+      });
+    }
+    if (manualPersonCandidates.length === 0 && this._hass?.states) {
+      for (const [eid, st] of Object.entries(this._hass.states)) {
+        if (!eid.startsWith("person.") || ghostPersonIds.has(eid) || seenPersonIds.has(eid)) {
+          continue;
+        }
+        seenPersonIds.add(eid);
+        const pName = String(st?.attributes?.friendly_name || eid).trim();
+        if (!pName) continue;
+        const pIcon = String(st?.attributes?.icon || "").trim();
+        manualPersonCandidates.push({
+          entity_id: eid,
+          name: pName,
+          avatar: pIcon.startsWith("mdi:") ? pIcon : PERSON_DEFAULT_AVATAR_ICON,
+          avatar_image: resolveSafePersonAvatarUrl(st?.attributes?.entity_picture || "", this._hass),
+        });
+      }
+    }
+
+    const personRivalWrap = document.createElement("div");
+    personRivalWrap.className = "rival-chip-wrap";
+    personRivalWrap.dataset.role = "person-rival-chips";
+    for (const personCand of manualPersonCandidates) {
+      appendRivalToggleChip(
+        personRivalWrap,
+        personCand.name,
+        personCand.avatar,
+        personCand.avatar_image,
+        true
+      );
     }
 
     rivalsInput.addEventListener("input", syncRivalChipsActive);
     syncRivalChipsActive();
 
     rivalsField.append(rivalsLbl, rivalsInput, rivalsHint);
-    if (rivalChipBtns.length > 0) {
+    if (applianceChipCount > 0) {
       rivalsField.appendChild(rivalChipWrap);
+    }
+    if (manualPersonCandidates.length > 0) {
+      const personSubLbl = document.createElement("div");
+      personSubLbl.className = "rival-subgroup-label";
+      personSubLbl.textContent = "Household People (Manual Only — never auto-assigned):";
+      rivalsField.append(personSubLbl, personRivalWrap);
     }
     bodyEl.appendChild(rivalsField);
 
@@ -4375,6 +5154,7 @@ class HomeChronicleCard extends HTMLElement {
     const curGlobalCd = Number(setup.global_banter_cooldown_min ?? 15);
     const curEntityCd = Number(setup.per_entity_cooldown_min ?? 30);
     const curBatchSec = Number(setup.batch_window_sec ?? 45);
+    const curTimeoutSec = Number(setup.llm_timeout_sec ?? 15);
 
     const selectableById = new Map();
     for (const item of Array.isArray(setup.selectable_entities)
@@ -4828,7 +5608,8 @@ class HomeChronicleCard extends HTMLElement {
       buildNumberField("hc-daily-cap", "Daily LLM Cap (5–200)", curDailyCap, 5, 200),
       buildNumberField("hc-global-cd", "Global Cooldown (min)", curGlobalCd, 1, 240),
       buildNumberField("hc-entity-cd", "Per-Appliance Cooldown (min)", curEntityCd, 1, 1440),
-      buildNumberField("hc-batch-sec", "Scene Batch Window (sec)", curBatchSec, 10, 300)
+      buildNumberField("hc-batch-sec", "Scene Batch Window (sec)", curBatchSec, 10, 300),
+      buildNumberField("hc-timeout-sec", "LLM Timeout (sec, 3–30)", curTimeoutSec, 3, 30)
     );
     voiceSet.appendChild(pacingGrid);
 
@@ -4912,6 +5693,7 @@ class HomeChronicleCard extends HTMLElement {
     const globalCd = Number(bodyEl.querySelector("#hc-global-cd")?.value) || 15;
     const entityCd = Number(bodyEl.querySelector("#hc-entity-cd")?.value) || 30;
     const batchSec = Number(bodyEl.querySelector("#hc-batch-sec")?.value) || 45;
+    const timeoutSec = Number(bodyEl.querySelector("#hc-timeout-sec")?.value) || 15;
 
     const trackedIds = [];
     const entityAliases = {};
@@ -4972,6 +5754,7 @@ class HomeChronicleCard extends HTMLElement {
       global_banter_cooldown_min: globalCd,
       per_entity_cooldown_min: entityCd,
       batch_window_sec: batchSec,
+      llm_timeout_sec: timeoutSec,
     };
 
     this._setupSubmitting = true;
@@ -5180,7 +5963,7 @@ class HomeChronicleCard extends HTMLElement {
           min-width: 0;
         }
         .hero-header {
-          padding: 11px 52px 10px 14px;
+          padding: 11px 56px 10px 14px;
           border-bottom: 1px solid var(--hc-border);
           background: var(--hc-surface);
           background: linear-gradient(
@@ -5188,12 +5971,15 @@ class HomeChronicleCard extends HTMLElement {
             color-mix(in srgb, var(--hc-primary) 9%, var(--hc-bg)) 0%,
             color-mix(in srgb, var(--hc-info) 4%, var(--hc-bg)) 100%
           );
-          display: flex;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          column-gap: 10px;
+          row-gap: 7px;
           align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          flex-wrap: wrap;
           flex-shrink: 0;
+        }
+        .hero-header[data-gear-visible="false"] {
+          padding-inline-end: 14px;
         }
         .hero-header[hidden],
         .sub-toolbar[hidden],
@@ -5203,15 +5989,28 @@ class HomeChronicleCard extends HTMLElement {
           display: none !important;
         }
         .sub-toolbar {
-          padding: 6px 52px 6px 12px;
+          padding: 6px 56px 6px 12px;
           border-bottom: 1px solid var(--hc-border);
           background: var(--hc-surface);
           display: flex;
           align-items: center;
-          gap: 6px;
+          justify-content: space-between;
+          gap: 8px;
           flex-shrink: 0;
         }
+        .sub-toolbar[data-gear-visible="false"] {
+          padding-inline-end: 12px;
+        }
+        .sub-toolbar-left {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+          min-width: 0;
+        }
         .hero-title-group {
+          grid-column: 1;
+          grid-row: 1;
           display: flex;
           align-items: center;
           gap: 10px;
@@ -5263,10 +6062,68 @@ class HomeChronicleCard extends HTMLElement {
           white-space: nowrap;
         }
         .hero-controls {
+          grid-column: 1;
+          grid-row: 2;
           display: inline-flex;
           align-items: center;
           gap: 5px;
           flex-wrap: wrap;
+          min-width: 0;
+        }
+        .prompt-initiate-btn {
+          appearance: none;
+          grid-column: 2;
+          grid-row: 1 / span 2;
+          justify-self: end;
+          align-self: center;
+          width: 56px;
+          height: 56px;
+          padding: 0;
+          border-radius: 15px;
+          border: 1.5px solid color-mix(in srgb, var(--hc-primary) 42%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 14%, var(--hc-bg));
+          color: var(--hc-primary);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+          box-sizing: border-box;
+          transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+        .prompt-initiate-btn ha-icon {
+          --mdc-icon-size: 26px;
+        }
+        .prompt-initiate-btn:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--hc-primary) 22%, var(--hc-bg));
+          border-color: var(--hc-primary);
+        }
+        .prompt-initiate-btn:active:not(:disabled) {
+          transform: scale(0.97);
+        }
+        .prompt-initiate-btn:disabled {
+          opacity: 0.45;
+          cursor: progress;
+        }
+        .prompt-initiate-btn.compact {
+          grid-column: auto;
+          grid-row: auto;
+          width: 36px;
+          height: 36px;
+          border-radius: 11px;
+        }
+        .prompt-initiate-btn.compact ha-icon {
+          --mdc-icon-size: 19px;
+        }
+        @media (max-width: 370px) {
+          .prompt-initiate-btn:not(.compact) {
+            width: 52px;
+            height: 52px;
+            border-radius: 14px;
+          }
+          .prompt-initiate-btn:not(.compact) ha-icon {
+            --mdc-icon-size: 24px;
+          }
         }
         .meta-pill {
           display: inline-flex;
@@ -5567,21 +6424,32 @@ class HomeChronicleCard extends HTMLElement {
           margin: 2px 0 1px;
         }
         .thread-trigger-pill {
+          appearance: none;
+          font: inherit;
           display: inline-flex;
           align-items: center;
           gap: 5px;
           max-width: 100%;
-          padding: 2px 10px;
+          padding: 3px 11px;
           border-radius: 999px;
           background: var(--hc-surface);
           border: 1px solid var(--hc-border);
           color: var(--hc-muted);
           font-size: 10.5px;
           font-weight: 600;
+          cursor: pointer;
+          text-align: start;
+          transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+        }
+        .thread-trigger-pill:hover {
+          color: var(--hc-text);
+          border-color: color-mix(in srgb, var(--hc-primary) 50%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 10%, var(--hc-surface));
         }
         .thread-trigger-pill ha-icon {
           --mdc-icon-size: 12px;
           color: var(--hc-primary);
+          flex-shrink: 0;
         }
         .thread-trigger-text {
           overflow: hidden;
@@ -5607,6 +6475,7 @@ class HomeChronicleCard extends HTMLElement {
           width: 34px;
           height: 34px;
           border-radius: 50%;
+          overflow: hidden;
           display: inline-flex;
           align-items: center;
           justify-content: center;
@@ -5616,6 +6485,29 @@ class HomeChronicleCard extends HTMLElement {
           cursor: pointer;
           flex-shrink: 0;
           margin-top: 2px;
+          box-sizing: border-box;
+        }
+        .chat-avatar-person-static {
+          width: 34px;
+          height: 34px;
+          border-radius: 50%;
+          overflow: hidden;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: color-mix(in srgb, var(--avatar-accent, var(--hc-info)) 15%, var(--hc-bg));
+          border: 1.5px solid var(--avatar-accent, var(--hc-info));
+          color: var(--avatar-accent, var(--hc-info));
+          flex-shrink: 0;
+          margin-top: 2px;
+          box-sizing: border-box;
+        }
+        .chat-avatar-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          border-radius: 50%;
+          display: block;
         }
         .chat-avatar-static {
           width: 34px;
@@ -5645,6 +6537,10 @@ class HomeChronicleCard extends HTMLElement {
           border-radius: 12px;
           border-color: color-mix(in srgb, var(--hc-primary) 34%, var(--hc-border));
           background: color-mix(in srgb, var(--hc-primary) 8%, var(--hc-surface));
+        }
+        .chat-msg[data-sender="person"] .chat-bubble {
+          border-color: color-mix(in srgb, var(--hc-info) 42%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-info) 9%, var(--hc-surface));
         }
         .chat-meta {
           display: flex;
@@ -5741,10 +6637,12 @@ class HomeChronicleCard extends HTMLElement {
           cursor: pointer;
         }
         .house-crest-btn:focus-visible,
+        .prompt-initiate-btn:focus-visible,
         .meta-pill-toggle:focus-visible,
         .icon-action-btn:focus-visible,
         .cast-pill:focus-visible,
         .banner-undo-btn:focus-visible,
+        .thread-trigger-pill:focus-visible,
         .chat-avatar-btn:focus-visible,
         .chat-sender-btn:focus-visible,
         .jump-latest-btn:focus-visible,
@@ -6070,7 +6968,9 @@ class HomeChronicleCard extends HTMLElement {
         .cast-row-edit-btn:focus-visible,
         .rival-chip:focus-visible,
         .cast-inline-link-btn:focus-visible,
-        .cast-body-remove-btn:focus-visible {
+        .cast-body-remove-btn:focus-visible,
+        .trigger-event-entity-btn:focus-visible,
+        .trigger-speaker-chip.clickable:focus-visible {
           outline: 2px solid var(--primary-color, #03a9f4);
           outline-offset: 2px;
         }
@@ -6461,6 +7361,29 @@ class HomeChronicleCard extends HTMLElement {
           background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
           color: var(--primary-color, #03a9f4);
         }
+        .rival-subgroup-label {
+          margin-top: 6px;
+          font-size: 11px;
+          font-weight: 700;
+          color: var(--secondary-text-color, #727272);
+        }
+        .rival-chip-avatar {
+          width: 15px;
+          height: 15px;
+          border-radius: 50%;
+          overflow: hidden;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+        }
+        .rival-chip-avatar-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          border-radius: 50%;
+          display: block;
+        }
         .cast-danger-zone {
           padding-top: 6px;
           border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
@@ -6667,6 +7590,183 @@ class HomeChronicleCard extends HTMLElement {
         }
         .prompt-char-counter[data-near-limit="true"] {
           color: var(--warning-color, #ffa600);
+        }
+
+        /* ---------------- Trigger Event Details View Modal --------------- */
+        .trigger-detail-summary {
+          display: flex;
+          align-items: flex-start;
+          gap: 10px;
+          padding: 12px 13px;
+          border-radius: 11px;
+          border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 36%, var(--divider-color, rgba(0, 0, 0, 0.14)));
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 9%, var(--secondary-background-color, #f5f5f5));
+          font-size: 13.5px;
+          font-weight: 600;
+          line-height: 1.44;
+          color: var(--primary-text-color, #212121);
+          word-break: break-word;
+        }
+        .trigger-detail-summary ha-icon {
+          --mdc-icon-size: 18px;
+          color: var(--primary-color, #03a9f4);
+          margin-top: 2px;
+          flex-shrink: 0;
+        }
+        .trigger-detail-meta-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .trigger-detail-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 3px 9px;
+          border-radius: 999px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--secondary-text-color, #727272);
+          font-size: 11px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+        }
+        .trigger-detail-badge ha-icon {
+          --mdc-icon-size: 13px;
+          color: var(--primary-color, #03a9f4);
+        }
+        .trigger-section-heading {
+          font-size: 11.5px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.03em;
+          color: var(--secondary-text-color, #727272);
+        }
+        .trigger-events-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .trigger-event-card {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          background: var(--secondary-background-color, #f5f5f5);
+        }
+        .trigger-event-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .trigger-event-entity-btn {
+          appearance: none;
+          padding: 0;
+          border: none;
+          background: transparent;
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 13px;
+          font-weight: 700;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          cursor: pointer;
+          text-align: start;
+          min-width: 0;
+        }
+        .trigger-event-entity-btn ha-icon {
+          --mdc-icon-size: 16px;
+          color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .trigger-event-entity-btn:hover {
+          color: var(--primary-color, #03a9f4);
+        }
+        .trigger-event-time {
+          font-size: 11px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: var(--secondary-text-color, #727272);
+        }
+        .trigger-event-transition {
+          font-size: 12px;
+          line-height: 1.38;
+          color: var(--primary-text-color, #212121);
+          word-break: break-word;
+        }
+        .trigger-event-badges {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .trigger-event-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--secondary-text-color, #727272);
+          font-size: 10.5px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+        }
+        .trigger-event-chip[data-tone="live"] {
+          border-color: color-mix(in srgb, var(--success-color, #43a047) 45%, var(--divider-color, rgba(0, 0, 0, 0.16)));
+          color: var(--primary-text-color, #212121);
+        }
+        .trigger-legacy-note {
+          padding: 10px 12px;
+          border-radius: 9px;
+          border: 1px dashed var(--divider-color, rgba(0, 0, 0, 0.2));
+          color: var(--secondary-text-color, #727272);
+          font-size: 12px;
+          line-height: 1.4;
+        }
+        .trigger-speakers-section {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+        .trigger-speakers-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .trigger-speaker-chip {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 11.5px;
+          font-weight: 600;
+        }
+        .trigger-speaker-chip ha-icon {
+          --mdc-icon-size: 14px;
+          color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .trigger-speaker-chip.clickable {
+          cursor: pointer;
+        }
+        .trigger-speaker-chip.clickable:hover {
+          border-color: var(--primary-color, #03a9f4);
+          color: var(--primary-color, #03a9f4);
         }
       </style>
       <ha-card>
@@ -6955,6 +8055,30 @@ class HomeChronicleCard extends HTMLElement {
             <div class="ha-modal-body" data-role="prompt-banter-body"></div>
           </form>
         </dialog>
+
+        <dialog
+          class="ha-modal ha-sub-modal"
+          data-role="trigger-detail-modal"
+          data-modal-kind="view"
+          aria-labelledby="trigger-detail-title"
+        >
+          <div class="ha-modal-surface">
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Close"
+                title="Close"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="trigger-detail-title">Trigger Event Details</h1>
+            </header>
+            <div class="ha-modal-body" data-role="trigger-detail-body"></div>
+          </div>
+        </dialog>
       </ha-card>
     `;
 
@@ -7015,6 +8139,13 @@ class HomeChronicleCard extends HTMLElement {
       ev.stopPropagation();
       this._toggleDrawer(false);
       this._openSetupModal();
+    });
+
+    this.shadowRoot.addEventListener("home-chronicle-privacy-updated", (ev) => {
+      ev.stopPropagation();
+      if (ev.detail?.state && ev.detail.state.house) {
+        this._handleIncomingBackendState(ev.detail.state, { forceRender: true });
+      }
     });
 
     this.shadowRoot.addEventListener("keydown", (ev) => {
@@ -7163,6 +8294,19 @@ class HomeChronicleCard extends HTMLElement {
     if (promptForm) {
       promptForm.addEventListener("submit", (ev) => {
         this._handlePromptBanterModalSubmit(ev);
+      });
+    }
+
+    const triggerDlg = this.shadowRoot.querySelector('[data-role="trigger-detail-modal"]');
+    if (triggerDlg) {
+      const triggerClose = triggerDlg.querySelector('[data-modal-action="close"]');
+      triggerClose?.addEventListener("click", () => {
+        triggerDlg.close();
+      });
+      triggerDlg.addEventListener("click", (ev) => {
+        if (ev.target === triggerDlg) {
+          triggerDlg.close();
+        }
       });
     }
 
@@ -7356,9 +8500,9 @@ class HomeChronicleCard extends HTMLElement {
   async _handlePromptBanter({ topic = "" } = {}) {
     if (this._promptBanterInFlight) return;
     this._promptBanterInFlight = true;
-    const openBtnBefore = this.shadowRoot?.querySelector('[data-role="open-prompt-modal"]');
-    if (openBtnBefore) {
-      openBtnBefore.disabled = true;
+    for (const btn of this.shadowRoot?.querySelectorAll('[data-role="open-prompt-modal"]') || []) {
+      btn.disabled = true;
+      btn.title = "Prompt in progress…";
     }
     const cleanTopic = String(topic || "")
       .replace(/\s+/g, " ")
@@ -7396,13 +8540,320 @@ class HomeChronicleCard extends HTMLElement {
     } finally {
       this._promptBanterInFlight = false;
       if (this.isConnected && !this._pickerPreviewMode) {
-        const openBtnAfter = this.shadowRoot?.querySelector('[data-role="open-prompt-modal"]');
-        if (openBtnAfter) {
-          openBtnAfter.disabled = false;
-          openBtnAfter.title = "Prompt Household Chat or Roll Call";
+        for (const btn of this.shadowRoot?.querySelectorAll('[data-role="open-prompt-modal"]') || []) {
+          btn.disabled = false;
+          btn.title = "Prompt Household Chat or Roll Call";
         }
       }
     }
+  }
+
+  _buildInitiatePromptBtn({ compact = false } = {}) {
+    const promptBtn = document.createElement("button");
+    promptBtn.type = "button";
+    promptBtn.className = compact ? "prompt-initiate-btn compact" : "prompt-initiate-btn";
+    promptBtn.dataset.role = "open-prompt-modal";
+    promptBtn.dataset.haptic = "light";
+    promptBtn.dataset.focusKey = compact ? "subtoolbar:nudge" : "toolbar:nudge";
+    promptBtn.disabled = Boolean(this._promptBanterInFlight);
+    promptBtn.title = this._promptBanterInFlight
+      ? "Prompt in progress…"
+      : "Prompt Household Chat or Roll Call";
+    promptBtn.setAttribute("aria-label", "Prompt Household Chat or Roll Call");
+    promptBtn.appendChild(createIcon("mdi:forum-plus-outline"));
+    promptBtn.addEventListener("click", () => {
+      if (this._promptBanterInFlight) return;
+      this._openPromptBanterModal();
+    });
+    return promptBtn;
+  }
+
+  _openTriggerDetailModal(thread, house) {
+    const dlg = this.shadowRoot?.querySelector('[data-role="trigger-detail-modal"]');
+    const bodyEl = dlg?.querySelector('[data-role="trigger-detail-body"]');
+    if (!dlg || !bodyEl || !thread) return;
+
+    bodyEl.replaceChildren();
+
+    const fullSummaryText = String(thread.trigger || "Household Banter Trigger").trim();
+    const summaryBox = document.createElement("div");
+    summaryBox.className = "trigger-detail-summary";
+    const summarySpan = document.createElement("span");
+    summarySpan.textContent = fullSummaryText;
+    summaryBox.append(createIcon("mdi:lightning-bolt-outline"), summarySpan);
+    bodyEl.appendChild(summaryBox);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "trigger-detail-meta-row";
+
+    const fullTime = formatFullTimestamp(thread.ts) || formatShortTimestamp(thread.ts);
+    if (fullTime) {
+      const timeBadge = document.createElement("span");
+      timeBadge.className = "trigger-detail-badge";
+      const timeTxt = document.createElement("span");
+      timeTxt.textContent = fullTime;
+      timeBadge.append(createIcon("mdi:clock-outline"), timeTxt);
+      metaRow.appendChild(timeBadge);
+    }
+
+    const rawSource = String(thread.banterSource || "").trim();
+    const sourceLabel =
+      BANTER_SOURCE_LABELS[rawSource] ||
+      (house?.operating_mode === "full"
+        ? BANTER_SOURCE_LABELS.full
+        : BANTER_SOURCE_LABELS.lite);
+    const sourceIcon =
+      rawSource === "full"
+        ? "mdi:robot-happy-outline"
+        : rawSource === "prompt" || rawSource === "roll_call"
+          ? "mdi:forum-outline"
+          : "mdi:shield-check-outline";
+    const srcBadge = document.createElement("span");
+    srcBadge.className = "trigger-detail-badge";
+    const srcTxt = document.createElement("span");
+    srcTxt.textContent = sourceLabel;
+    srcBadge.append(createIcon(sourceIcon), srcTxt);
+    metaRow.appendChild(srcBadge);
+
+    const events = Array.isArray(thread.triggerEvents) ? thread.triggerEvents : [];
+    if (events.length > 0) {
+      const countBadge = document.createElement("span");
+      countBadge.className = "trigger-detail-badge";
+      const countTxt = document.createElement("span");
+      countTxt.textContent = `${events.length} ${events.length === 1 ? "device event" : "batched device events"}`;
+      countBadge.append(createIcon("mdi:playlist-check"), countTxt);
+      metaRow.appendChild(countBadge);
+    }
+    bodyEl.appendChild(metaRow);
+
+    if (events.length > 0) {
+      const evHeading = document.createElement("div");
+      evHeading.className = "trigger-section-heading";
+      evHeading.textContent = `Triggering Device Transitions (${events.length})`;
+      bodyEl.appendChild(evHeading);
+
+      const state = this._resolveEffectiveState();
+      const castByEntity = new Map();
+      for (const c of this._resolveLiveCastMembers(state.setup || {})) {
+        if (c?.entity_id) {
+          castByEntity.set(String(c.entity_id), c);
+        }
+      }
+
+      const evList = document.createElement("div");
+      evList.className = "trigger-events-list";
+
+      events.forEach((ev, idx) => {
+        const card = document.createElement("div");
+        card.className = "trigger-event-card";
+
+        const eid = String(ev?.entity_id || "").trim();
+        const liveSt = eid ? this._hass?.states?.[eid] : null;
+        const castEntry = eid ? castByEntity.get(eid) : null;
+        const alias = String(
+          ev?.alias ||
+            castEntry?.name ||
+            liveSt?.attributes?.friendly_name ||
+            eid ||
+            `Event #${idx + 1}`
+        ).trim();
+        const rawIcon = String(
+          liveSt?.attributes?.icon || castEntry?.avatar || ""
+        ).trim();
+        const evIcon = rawIcon.startsWith("mdi:") ? rawIcon : "mdi:flash-outline";
+
+        const topRow = document.createElement("div");
+        topRow.className = "trigger-event-top";
+
+        if (eid && eid.includes(".")) {
+          const entityBtn = document.createElement("button");
+          entityBtn.type = "button";
+          entityBtn.className = "trigger-event-entity-btn";
+          entityBtn.dataset.haptic = "light";
+          entityBtn.title = `Inspect ${alias} (${eid})`;
+          entityBtn.setAttribute("aria-label", `Inspect ${alias}`);
+          const entityLbl = document.createElement("span");
+          entityLbl.textContent = `${idx + 1}. ${alias}`;
+          entityBtn.append(createIcon(evIcon), entityLbl);
+          entityBtn.addEventListener("click", () => {
+            dlg.close();
+            dispatchHaMoreInfo(this, eid);
+          });
+          topRow.appendChild(entityBtn);
+        } else {
+          const entityStatic = document.createElement("span");
+          entityStatic.className = "trigger-event-entity-btn";
+          entityStatic.style.cursor = "default";
+          const entityLbl = document.createElement("span");
+          entityLbl.textContent = `${idx + 1}. ${alias}`;
+          entityStatic.append(createIcon(evIcon), entityLbl);
+          topRow.appendChild(entityStatic);
+        }
+
+        const evTimeStr = formatFullTimestamp(ev?.ts) || formatShortTimestamp(ev?.ts);
+        if (evTimeStr) {
+          const evTime = document.createElement("span");
+          evTime.className = "trigger-event-time";
+          evTime.textContent = evTimeStr;
+          topRow.appendChild(evTime);
+        }
+        card.appendChild(topRow);
+
+        const fromState = String(ev?.from_state ?? "").trim();
+        const toState = String(ev?.to_state ?? "").trim();
+        const summaryLine = String(ev?.summary || "").trim();
+        const transitionEl = document.createElement("div");
+        transitionEl.className = "trigger-event-transition";
+        transitionEl.textContent =
+          summaryLine ||
+          (fromState || toState
+            ? `${alias}: ${fromState || "—"} → ${toState || "—"}`
+            : `${alias} state update`);
+        card.appendChild(transitionEl);
+
+        const badgesRow = document.createElement("div");
+        badgesRow.className = "trigger-event-badges";
+
+        if (fromState || toState) {
+          const transChip = document.createElement("span");
+          transChip.className = "trigger-event-chip";
+          transChip.textContent = `${fromState || "—"} → ${toState || "—"}`;
+          badgesRow.appendChild(transChip);
+        }
+
+        if (ev?.watts !== null && ev?.watts !== undefined && Number.isFinite(Number(ev.watts))) {
+          const wattsChip = document.createElement("span");
+          wattsChip.className = "trigger-event-chip";
+          wattsChip.textContent = `${Math.round(Number(ev.watts))} W`;
+          badgesRow.appendChild(wattsChip);
+        }
+
+        const rawSetpoint = String(ev?.setpoint ?? "").trim();
+        if (rawSetpoint.length > 0) {
+          const spDisplay = rawSetpoint.endsWith("°") ? rawSetpoint : `${rawSetpoint}°`;
+          const spChip = document.createElement("span");
+          spChip.className = "trigger-event-chip";
+          spChip.textContent = `Setpoint ${spDisplay}`;
+          badgesRow.appendChild(spChip);
+        }
+
+        if (Number(ev?.burst_count) > 1) {
+          const burstChip = document.createElement("span");
+          burstChip.className = "trigger-event-chip";
+          burstChip.textContent = `${Number(ev.burst_count)}× rapid burst`;
+          badgesRow.appendChild(burstChip);
+        }
+
+        if (liveSt) {
+          const liveOverlay = deriveLiveEntityCastOverlay(eid, liveSt);
+          const liveChip = document.createElement("span");
+          liveChip.className = "trigger-event-chip";
+          liveChip.dataset.tone = "live";
+          liveChip.textContent = `Now: ${liveOverlay.live_status}`;
+          badgesRow.appendChild(liveChip);
+        } else if (castEntry?.live_status) {
+          const liveChip = document.createElement("span");
+          liveChip.className = "trigger-event-chip";
+          liveChip.dataset.tone = "live";
+          liveChip.textContent = `Now: ${String(castEntry.live_status)}`;
+          badgesRow.appendChild(liveChip);
+        }
+
+        if (badgesRow.childNodes.length > 0) {
+          card.appendChild(badgesRow);
+        }
+        evList.appendChild(card);
+      });
+
+      bodyEl.appendChild(evList);
+    } else {
+      const legacyNote = document.createElement("div");
+      legacyNote.className = "trigger-legacy-note";
+      legacyNote.textContent =
+        rawSource === "roll_call" || rawSource === "prompt"
+          ? "This exchange was sparked directly by a manual household roll call rather than an automatic device state transition."
+          : "Full trigger text is shown above. Per-device transition snapshots are captured automatically on new banter events.";
+      bodyEl.appendChild(legacyNote);
+    }
+
+    const speakers = [];
+    const seenSpeakers = new Set();
+    for (const m of Array.isArray(thread.messages) ? thread.messages : []) {
+      if (!m) continue;
+      const isPerson = m.sender_type === "person";
+      const isEntity = m.sender_type === "entity" && Boolean(m.sender_entity);
+      const sName = String(
+        m.sender_name || (isEntity ? m.sender_entity : house?.name || "The House")
+      ).trim();
+      const sKey = `${m.sender_type || ""}:${m.sender_entity || sName}`;
+      if (!sName || seenSpeakers.has(sKey)) continue;
+      seenSpeakers.add(sKey);
+      const rawAvatar = String(
+        m.avatar ||
+          (isPerson
+            ? PERSON_DEFAULT_AVATAR_ICON
+            : isEntity
+              ? "mdi:robot-happy-outline"
+              : HOUSE_AVATAR_ICON)
+      ).trim();
+      speakers.push({
+        name: sName,
+        role: String(
+          m.sender_role ||
+            (isPerson
+              ? HUMAN_ROLE_LABEL
+              : !isEntity
+                ? house?.narrator_label || "The House"
+                : "")
+        ).trim(),
+        entityId:
+          m.sender_entity && String(m.sender_entity).includes(".")
+            ? String(m.sender_entity)
+            : "",
+        icon: rawAvatar.startsWith("mdi:") ? rawAvatar : HOUSE_AVATAR_ICON,
+      });
+    }
+
+    if (speakers.length > 0) {
+      const spSection = document.createElement("div");
+      spSection.className = "trigger-speakers-section";
+      const spHeading = document.createElement("div");
+      spHeading.className = "trigger-section-heading";
+      spHeading.textContent = "Thread Participants";
+      const spWrap = document.createElement("div");
+      spWrap.className = "trigger-speakers-wrap";
+
+      for (const sp of speakers) {
+        const chipLabel = sp.role && !sp.name.includes(sp.role) ? `${sp.name} · ${sp.role}` : sp.name;
+        if (sp.entityId) {
+          const spBtn = document.createElement("button");
+          spBtn.type = "button";
+          spBtn.className = "trigger-speaker-chip clickable";
+          spBtn.dataset.haptic = "light";
+          spBtn.title = `Inspect ${sp.name}`;
+          spBtn.setAttribute("aria-label", `Inspect ${sp.name}`);
+          const lbl = document.createElement("span");
+          lbl.textContent = chipLabel;
+          spBtn.append(createIcon(sp.icon), lbl);
+          spBtn.addEventListener("click", () => {
+            dlg.close();
+            dispatchHaMoreInfo(this, sp.entityId);
+          });
+          spWrap.appendChild(spBtn);
+        } else {
+          const spSpan = document.createElement("span");
+          spSpan.className = "trigger-speaker-chip";
+          const lbl = document.createElement("span");
+          lbl.textContent = chipLabel;
+          spSpan.append(createIcon(sp.icon), lbl);
+          spWrap.appendChild(spSpan);
+        }
+      }
+      spSection.append(spHeading, spWrap);
+      bodyEl.appendChild(spSection);
+    }
+
+    this._openModalDialog(dlg);
   }
 
   _openClearConfirmModal() {
@@ -7574,7 +9025,7 @@ class HomeChronicleCard extends HTMLElement {
     let capturedFocusKey = "";
     if (activeEl && typeof activeEl.closest === "function") {
       const inModalOrDrawer = activeEl.closest(
-        '[data-role="setup-modal"], [data-role="suggest-cast-modal"], [data-role="cast-member-modal"], [data-role="clear-confirm-modal"], [data-role="prompt-banter-modal"], [data-role="settings-drawer"]'
+        '[data-role="setup-modal"], [data-role="suggest-cast-modal"], [data-role="cast-member-modal"], [data-role="clear-confirm-modal"], [data-role="prompt-banter-modal"], [data-role="trigger-detail-modal"], [data-role="settings-drawer"]'
       );
       if (!inModalOrDrawer) {
         const focusOwner = activeEl.closest("[data-focus-key]");
@@ -7634,11 +9085,13 @@ class HomeChronicleCard extends HTMLElement {
       ? castMembers.filter((c) => c && c.is_active).length
       : Number(house.active_cast_count) || 0;
 
-    // 1. Render Household Header & MDI-First Action Toolbar (Zero Extra Mini Settings Buttons)
+    // 1. Render Household Header & Right-Aligned 2-Row Initiate Prompt Button
+    const hideGear = this._shouldHideGearForCaller();
     const headerEl = this.shadowRoot.querySelector('[data-role="hero-header"]');
     const subToolbarEl = this.shadowRoot.querySelector('[data-role="sub-toolbar"]');
     if (headerEl) {
       headerEl.hidden = !this._config.show_header;
+      headerEl.dataset.gearVisible = String(!hideGear);
       headerEl.replaceChildren();
 
       if (this._config.show_header) {
@@ -7758,24 +9211,6 @@ class HomeChronicleCard extends HTMLElement {
           controlsWrap.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
         }
 
-        const nudgeBtn = document.createElement("button");
-        nudgeBtn.type = "button";
-        nudgeBtn.className = "icon-action-btn";
-        nudgeBtn.dataset.role = "open-prompt-modal";
-        nudgeBtn.dataset.haptic = "light";
-        nudgeBtn.dataset.focusKey = "toolbar:nudge";
-        nudgeBtn.disabled = Boolean(this._promptBanterInFlight);
-        nudgeBtn.title = this._promptBanterInFlight
-          ? "Prompt in progress…"
-          : "Prompt Household Chat or Roll Call";
-        nudgeBtn.setAttribute("aria-label", "Prompt Household Chat or Roll Call");
-        nudgeBtn.appendChild(createIcon("mdi:forum-plus-outline"));
-        nudgeBtn.addEventListener("click", () => {
-          if (this._promptBanterInFlight) return;
-          this._openPromptBanterModal();
-        });
-        controlsWrap.appendChild(nudgeBtn);
-
         if (canUnhideMessages && hiddenCount > 0) {
           controlsWrap.appendChild(this._buildHiddenToggleBtn(hiddenCount));
         }
@@ -7794,22 +9229,23 @@ class HomeChronicleCard extends HTMLElement {
           controlsWrap.appendChild(clearBtn);
         }
 
-        headerEl.append(titleGroup, controlsWrap);
+        headerEl.append(titleGroup, controlsWrap, this._buildInitiatePromptBtn());
       }
     }
 
     if (subToolbarEl) {
+      subToolbarEl.dataset.gearVisible = String(!hideGear);
       subToolbarEl.replaceChildren();
-      const needSubToolbar =
-        !this._config.show_header &&
-        (canViewCastGrid || (canUnhideMessages && hiddenCount > 0) || canCleanSweep);
+      const needSubToolbar = !this._config.show_header;
       subToolbarEl.hidden = !needSubToolbar;
       if (needSubToolbar) {
+        const leftWrap = document.createElement("div");
+        leftWrap.className = "sub-toolbar-left";
         if (canViewCastGrid) {
-          subToolbarEl.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
+          leftWrap.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
         }
         if (canUnhideMessages && hiddenCount > 0) {
-          subToolbarEl.appendChild(this._buildHiddenToggleBtn(hiddenCount));
+          leftWrap.appendChild(this._buildHiddenToggleBtn(hiddenCount));
         }
         if (canCleanSweep) {
           const clearBtn = document.createElement("button");
@@ -7822,8 +9258,9 @@ class HomeChronicleCard extends HTMLElement {
           clearBtn.addEventListener("click", () => {
             this._openClearConfirmModal();
           });
-          subToolbarEl.appendChild(clearBtn);
+          leftWrap.appendChild(clearBtn);
         }
+        subToolbarEl.append(leftWrap, this._buildInitiatePromptBtn({ compact: true }));
       }
     }
 
@@ -8014,10 +9451,25 @@ class HomeChronicleCard extends HTMLElement {
         const prevThread = threads[threads.length - 1];
         if (prevThread && tid && prevThread.threadId === tid) {
           prevThread.messages.push(msg);
+          if (!prevThread.trigger && msg.trigger_context) {
+            prevThread.trigger = String(msg.trigger_context);
+          }
+          if (
+            (!prevThread.triggerEvents || prevThread.triggerEvents.length === 0) &&
+            Array.isArray(msg.trigger_events) &&
+            msg.trigger_events.length > 0
+          ) {
+            prevThread.triggerEvents = msg.trigger_events;
+          }
+          if (!prevThread.banterSource && msg.banter_source) {
+            prevThread.banterSource = String(msg.banter_source);
+          }
         } else {
           threads.push({
             threadId: tid,
             trigger: String(msg.trigger_context || ""),
+            triggerEvents: Array.isArray(msg.trigger_events) ? msg.trigger_events : [],
+            banterSource: String(msg.banter_source || ""),
             ts: msg.ts,
             messages: [msg],
           });
@@ -8028,12 +9480,22 @@ class HomeChronicleCard extends HTMLElement {
       for (const thread of threads) {
         const threadEl = document.createElement("div");
         threadEl.className = "chat-thread";
+        const startsWithPersonPrompt = thread.messages[0]?.sender_type === "person";
 
-        if (this._config.show_trigger_context && thread.trigger) {
+        if (this._config.show_trigger_context && thread.trigger && !startsWithPersonPrompt) {
           const trigRow = document.createElement("div");
           trigRow.className = "thread-trigger-row";
-          const trigPill = document.createElement("div");
+          const trigPill = document.createElement("button");
+          trigPill.type = "button";
           trigPill.className = "thread-trigger-pill";
+          trigPill.dataset.role = "open-trigger-modal";
+          trigPill.dataset.haptic = "light";
+          trigPill.dataset.focusKey = `trigger:${thread.threadId}`;
+          trigPill.title = "View full trigger event details";
+          trigPill.setAttribute(
+            "aria-label",
+            `View trigger event details: ${thread.trigger}`
+          );
           const trigTxt = document.createElement("span");
           trigTxt.className = "thread-trigger-text";
           const shortTime = formatShortTimestamp(thread.ts);
@@ -8041,6 +9503,9 @@ class HomeChronicleCard extends HTMLElement {
             ? `${thread.trigger} · ${shortTime}`
             : thread.trigger;
           trigPill.append(createIcon("mdi:lightning-bolt-outline"), trigTxt);
+          trigPill.addEventListener("click", () => {
+            this._openTriggerDetailModal(thread, house);
+          });
           trigRow.appendChild(trigPill);
           threadEl.appendChild(trigRow);
         }
@@ -8112,14 +9577,18 @@ class HomeChronicleCard extends HTMLElement {
   }
 
   _buildChatMessageRow(msg, house, { canHideMessages = false, canUnhideMessages = false } = {}) {
+    const isPerson = msg.sender_type === "person";
     const isEntity = msg.sender_type === "entity" && Boolean(msg.sender_entity);
+    const hasLinkedEntity =
+      Boolean(msg.sender_entity) &&
+      (isEntity || (isPerson && String(msg.sender_entity).startsWith("person.")));
     const isDismissed = Boolean(msg._dismissed || msg.dismissed);
     const row = document.createElement("div");
     row.className = "chat-msg";
     if (msg.id) {
       row.dataset.msgId = String(msg.id);
     }
-    row.dataset.sender = isEntity ? "entity" : "chronicle";
+    row.dataset.sender = isPerson ? "person" : isEntity ? "entity" : "chronicle";
     if (isDismissed) {
       row.dataset.dismissed = "true";
     }
@@ -8127,13 +9596,74 @@ class HomeChronicleCard extends HTMLElement {
     const accent = String(msg.accent_color || "").trim();
     if (HEX_COLOR_RE.test(accent)) {
       row.style.setProperty("--avatar-accent", accent);
+    } else if (isPerson) {
+      row.style.setProperty("--avatar-accent", "var(--hc-info)");
     }
 
     const rawAvatar = String(
-      msg.avatar || (isEntity ? "mdi:robot-happy-outline" : HOUSE_AVATAR_ICON)
+      msg.avatar ||
+        (isPerson
+          ? PERSON_DEFAULT_AVATAR_ICON
+          : isEntity
+            ? "mdi:robot-happy-outline"
+            : HOUSE_AVATAR_ICON)
     ).trim();
 
-    if (isEntity) {
+    if (isPerson) {
+      const personState = hasLinkedEntity
+        ? this._hass?.states?.[String(msg.sender_entity)] || null
+        : null;
+      const livePersonIcon = String(
+        personState?.attributes?.icon || rawAvatar || PERSON_DEFAULT_AVATAR_ICON
+      ).trim();
+      const fallbackPersonIcon = livePersonIcon.startsWith("mdi:")
+        ? livePersonIcon
+        : PERSON_DEFAULT_AVATAR_ICON;
+      const personImgUrl = resolveSafePersonAvatarUrl(
+        personState?.attributes?.entity_picture || msg.avatar_image || "",
+        this._hass
+      );
+      const populatePersonAvatar = (container) => {
+        if (personImgUrl) {
+          const img = document.createElement("img");
+          img.className = "chat-avatar-img";
+          img.src = personImgUrl;
+          img.alt = "";
+          img.loading = "lazy";
+          img.addEventListener("error", () => {
+            container.replaceChildren(createIcon(fallbackPersonIcon));
+          });
+          container.appendChild(img);
+        } else {
+          container.appendChild(createIcon(fallbackPersonIcon));
+        }
+      };
+
+      const personLabelName = String(
+        personState?.attributes?.friendly_name ||
+          msg.sender_name ||
+          msg.sender_entity ||
+          "Resident"
+      );
+      if (hasLinkedEntity) {
+        const avatarBtn = document.createElement("button");
+        avatarBtn.type = "button";
+        avatarBtn.className = "chat-avatar-btn";
+        avatarBtn.dataset.haptic = "light";
+        avatarBtn.title = `Inspect ${personLabelName}`;
+        avatarBtn.setAttribute("aria-label", `Inspect ${personLabelName}`);
+        populatePersonAvatar(avatarBtn);
+        avatarBtn.addEventListener("click", () => {
+          dispatchHaMoreInfo(this, String(msg.sender_entity));
+        });
+        row.appendChild(avatarBtn);
+      } else {
+        const personAvatar = document.createElement("div");
+        personAvatar.className = "chat-avatar-person-static";
+        populatePersonAvatar(personAvatar);
+        row.appendChild(personAvatar);
+      }
+    } else if (isEntity) {
       const avatarBtn = document.createElement("button");
       avatarBtn.type = "button";
       avatarBtn.className = "chat-avatar-btn";
@@ -8170,10 +9700,22 @@ class HomeChronicleCard extends HTMLElement {
     const senderWrap = document.createElement("div");
     senderWrap.className = "chat-sender-wrap";
 
+    const liveLinkedPersonName =
+      isPerson && hasLinkedEntity
+        ? String(
+            this._hass?.states?.[String(msg.sender_entity)]?.attributes?.friendly_name || ""
+          ).trim()
+        : "";
     const displayName = String(
-      msg.sender_name || (isEntity ? msg.sender_entity : house.name || "The House")
+      liveLinkedPersonName ||
+        msg.sender_name ||
+        (isPerson
+          ? msg.sender_entity || "Resident"
+          : isEntity
+            ? msg.sender_entity
+            : house.name || "The House")
     );
-    if (isEntity) {
+    if (hasLinkedEntity) {
       const senderBtn = document.createElement("button");
       senderBtn.type = "button";
       senderBtn.className = "chat-sender-btn";
@@ -8191,7 +9733,9 @@ class HomeChronicleCard extends HTMLElement {
     }
 
     const roleStr = String(
-      msg.sender_role || (!isEntity ? house.narrator_label || "The House" : "")
+      isPerson
+        ? msg.sender_role || HUMAN_ROLE_LABEL
+        : msg.sender_role || (!isEntity ? house.narrator_label || "The House" : "")
     ).trim();
     if (roleStr && !displayName.includes(roleStr)) {
       const roleSpan = document.createElement("span");
@@ -8282,8 +9826,9 @@ class HomeChronicleCard extends HTMLElement {
       if (this._chronicleState?.setup) {
         this._chronicleState.setup.setup_banner_dismissed = true;
       }
-      if (lastHydratedChronicleSnapshot?.setup) {
-        lastHydratedChronicleSnapshot.setup.setup_banner_dismissed = true;
+      const cached = readHydratedChronicleSnapshot(this._hass);
+      if (cached?.setup) {
+        cached.setup.setup_banner_dismissed = true;
       }
       this._invokeBackendAction("dismiss_setup_banner", { dismissed: true });
       this._renderContent();
@@ -8294,11 +9839,20 @@ class HomeChronicleCard extends HTMLElement {
     return box;
   }
 
+  _hasUserScopedSettingsForCaller() {
+    if (HAS_USER_SPECIFIC_SETTINGS) return true;
+    if (!this._hass) return false;
+    const stateSource =
+      this._chronicleState || readHydratedChronicleSnapshot(this._hass);
+    const entries = collectPersonPrivacyEntriesForCaller(stateSource, this._hass, false);
+    return entries.length > 0;
+  }
+
   _shouldHideGearForCaller() {
     if (!this._hass) return false;
     const isLocked = Boolean(this._config?.admin_lock);
     const isAdmin = this._isCurrentUserAdmin();
-    return isLocked && !isAdmin && !HAS_USER_SPECIFIC_SETTINGS;
+    return isLocked && !isAdmin && !this._hasUserScopedSettingsForCaller();
   }
 
   _syncAdminLockUi() {
@@ -8308,11 +9862,21 @@ class HomeChronicleCard extends HTMLElement {
     if (gearBtn) {
       gearBtn.hidden = hideGear;
     }
+    const headerEl = this.shadowRoot.querySelector('[data-role="hero-header"]');
+    if (headerEl) {
+      headerEl.dataset.gearVisible = String(!hideGear);
+    }
+    const subToolbarEl = this.shadowRoot.querySelector('[data-role="sub-toolbar"]');
+    if (subToolbarEl) {
+      subToolbarEl.dataset.gearVisible = String(!hideGear);
+    }
     if (hideGear && this._drawerOpen) {
       this._toggleDrawer(false);
     }
     const liveEditor = this.shadowRoot.querySelector('[data-role="live-editor"]');
     if (liveEditor) {
+      liveEditor.chronicleState =
+        this._chronicleState || readHydratedChronicleSnapshot(this._hass);
       liveEditor.hass = this._hass;
       if (typeof liveEditor.setConfig === "function") {
         liveEditor.setConfig(this._config);
@@ -8333,12 +9897,16 @@ class HomeChronicleCard extends HTMLElement {
       if (!liveEditor) {
         liveEditor = document.createElement(EDITOR_TAG);
         liveEditor.dataset.role = "live-editor";
+        liveEditor.chronicleState =
+          this._chronicleState || readHydratedChronicleSnapshot(this._hass);
         liveEditor.hass = this._hass;
         liveEditor.addEventListener("config-changed", (ev) => {
           this._handleLiveEditorConfigChanged(ev);
         });
         drawerBody.appendChild(liveEditor);
       }
+      liveEditor.chronicleState =
+        this._chronicleState || readHydratedChronicleSnapshot(this._hass);
       liveEditor.hass = this._hass;
       liveEditor.setConfig(this._config);
     }
@@ -8379,7 +9947,7 @@ class HomeChronicleCard extends HTMLElement {
     }
 
     if (!isAdmin && currentlyLocked) {
-      if (!HAS_USER_SPECIFIC_SETTINGS) {
+      if (!this._hasUserScopedSettingsForCaller()) {
         this._syncAdminLockUi();
         return;
       }
@@ -8653,7 +10221,7 @@ if (typeof window !== "undefined") {
   if (!window.__forgeHaLoggedCards.has("home-chronicle")) {
     window.__forgeHaLoggedCards.add("home-chronicle");
     console.info(
-      `%c ${"HomeChronicle"} %c v1.0.5 `,
+      `%c ${"HomeChronicle"} %c v1.0.6 `,
       "background:#0ea5e9;color:#082f49;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
       "background:#1e293b;color:#f8fafc;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
     );

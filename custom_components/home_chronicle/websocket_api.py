@@ -46,7 +46,6 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_chat_subscribe)
     websocket_api.async_register_command(hass, ws_chat_dismiss)
     websocket_api.async_register_command(hass, ws_chat_restore)
-    websocket_api.async_register_command(hass, ws_household_users)
 
 
 @websocket_api.websocket_command(
@@ -76,6 +75,7 @@ async def ws_get_state(
     state = manager.get_state_for_user(
         user_id,
         is_admin=is_admin,
+        caller_user=connection.user,
         include_roasts=bool(msg.get("include_roasts", True)),
         quiet_hours_active=_is_quiet_now(hass),
     )
@@ -105,8 +105,9 @@ async def ws_subscribe(
         return
     await manager.async_load()
     msg_id = msg["id"]
-    user_id = connection.user.id if connection.user else None
-    is_admin = bool(connection.user and connection.user.is_admin)
+    caller_user = connection.user
+    user_id = caller_user.id if caller_user else None
+    is_admin = bool(caller_user and caller_user.is_admin)
     include_roasts = bool(msg.get("include_roasts", True))
 
     @callback
@@ -114,6 +115,7 @@ async def ws_subscribe(
         state = manager.get_state_for_user(
             user_id,
             is_admin=is_admin,
+            caller_user=caller_user,
             include_roasts=include_roasts,
             quiet_hours_active=_is_quiet_now(hass),
         )
@@ -136,7 +138,7 @@ async def ws_chat_subscribe(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Subscribe specifically to the 50-message `group_chat` ring buffer."""
+    """Subscribe specifically to the 60-message `group_chat` ring buffer."""
     manager = _get_manager(hass)
     if manager is None:
         connection.send_error(
@@ -312,28 +314,3 @@ async def ws_mutate(
         return
 
     connection.send_result(msg["id"], {"state": state, "meta": meta})
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): f"{DOMAIN}/household_users",
-    }
-)
-@websocket_api.async_response
-async def ws_household_users(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Return active non-system Home Assistant users."""
-    users = await hass.auth.async_get_users()
-    household = [
-        {
-            "id": u.id,
-            "name": u.name or u.id,
-            "is_admin": bool(u.is_admin),
-        }
-        for u in users
-        if u.is_active and not u.system_generated
-    ]
-    connection.send_result(msg["id"], household)

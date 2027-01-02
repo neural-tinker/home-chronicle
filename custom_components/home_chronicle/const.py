@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 DOMAIN: Final = "home_chronicle"
-VERSION: Final = "1.0.5"
+VERSION: Final = "1.0.6"
 CARD_SLUG: Final = "home-chronicle"
 CARD_TITLE: Final = "HomeChronicle"
 
@@ -135,7 +135,7 @@ DEFAULT_BATCH_WINDOW_SEC: Final = 45
 MIN_BATCH_WINDOW_SEC: Final = 10
 MAX_BATCH_WINDOW_SEC: Final = 300
 
-DEFAULT_LLM_TIMEOUT_SEC: Final = 10
+DEFAULT_LLM_TIMEOUT_SEC: Final = 15
 MIN_LLM_TIMEOUT_SEC: Final = 3
 MAX_LLM_TIMEOUT_SEC: Final = 30
 
@@ -160,8 +160,11 @@ POWER_HIGH_LOAD_MIN_W: Final = 800.0
 FLAP_DEBOUNCE_SEC: Final = 5.0
 STATE_SAVE_DEBOUNCE_SEC: Final = 300.0
 GROUP_CHAT_RING_CAP: Final = 60
-GROUP_CHAT_MAX_MSG_CHARS: Final = 180
+GROUP_CHAT_SOFT_MSG_CHARS: Final = 180
+GROUP_CHAT_MAX_MSG_CHARS: Final = 280
 MAX_PROMPT_TOPIC_CHARS: Final = 160
+MAX_TRIGGER_CONTEXT_CHARS: Final = 320
+MAX_TRIGGER_EVENTS_STORED: Final = 10
 RECENT_CHAT_CONTEXT_LIMIT: Final = 8
 
 # Smart Auto-Discovery rules
@@ -487,3 +490,6 @@ ARCHETYPE_BY_ROLE: Final[dict[str, dict[str, Any]]] = {
 ALLOWED_CAST_ROLES: Final[tuple[str, ...]] = tuple(ARCHETYPE_BY_ROLE.keys())
 
 HOUSE_AVATAR_ICON: Final = "mdi:home-heart"
+HUMAN_SENDER_ROLE: Final = "Human"
+HUMAN_DEFAULT_AVATAR_ICON: Final = "mdi:account"
+

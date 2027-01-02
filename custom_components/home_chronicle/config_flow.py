@@ -52,6 +52,7 @@ from .const import (
     DEFAULT_QUIET_HOURS_START,
     DOMAIN,
     FULL_PERSONAS,
+    HUMAN_SENDER_ROLE,
     LITE_PERSONAS,
     MAX_BATCH_WINDOW_SEC,
     MAX_CAST_MEMBERS,
@@ -70,6 +71,7 @@ from .const import (
     OPERATING_MODES,
     PERSONA_LABELS,
     PERSONA_OBSERVANT_HOME,
+    PERSONA_OFF,
     PRIVACY_DASHBOARD_ONLY,
     PRIVACY_TIERS,
 )
@@ -394,6 +396,10 @@ def parse_cast_members_input(
         raw_role = str(
             raw_item.get("role") or prev_entry.get("role") or ""
         ).strip()[:40]
+        if raw_role.lower() in {HUMAN_SENDER_ROLE.lower(), "person"}:
+            raw_role = str(prev_entry.get("role") or "").strip()[:40]
+            if raw_role.lower() in {HUMAN_SENDER_ROLE.lower(), "person"}:
+                raw_role = ""
         if raw_role:
             entry_out["role"] = raw_role
         raw_persona = str(raw_item.get("persona") or "").strip()[:200]
@@ -711,8 +717,16 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         """Initialize with active `ConfigEntry`."""
         self._entry = config_entry
 
+    def _live_entry(self) -> ConfigEntry:
+        """Resolve the latest registered `ConfigEntry` so card mutations are never overwritten by stale snapshots."""
+        if getattr(self, "hass", None) is not None:
+            live = self.hass.config_entries.async_get_entry(self._entry.entry_id)
+            if live is not None:
+                return live
+        return self._entry
+
     def _current(self) -> dict[str, Any]:
-        return merge_entry_config(self._entry)
+        return merge_entry_config(self._live_entry())
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -731,7 +745,8 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Select ~10-20 Group Chat Appliance Personalities and optional nickname/persona lines."""
-        current = self._current()
+        live_entry = self._live_entry()
+        current = merge_entry_config(live_entry)
         existing_tracked = (
             {
                 str(k).strip(): str(v)
@@ -790,11 +805,52 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                     updated_tracked,
                     existing_cast=existing_cast if not has_explicit_cast_list else None,
                 )
+                if not err and not has_explicit_cast_list:
+                    seen_cast_ids = {item["entity_id"] for item in parsed_cast}
+                    for prev in existing_cast:
+                        if not isinstance(prev, dict):
+                            continue
+                        prev_id = str(prev.get("entity_id") or "").strip()
+                        if (
+                            not prev_id
+                            or prev_id in seen_cast_ids
+                            or prev_id not in updated_tracked
+                            or len(parsed_cast) >= MAX_CAST_MEMBERS
+                        ):
+                            continue
+                        prev_role = str(prev.get("role") or "").strip()[:40]
+                        if prev_role.lower() in {
+                            HUMAN_SENDER_ROLE.lower(),
+                            "person",
+                        }:
+                            prev_role = ""
+                        prev_avatar = str(prev.get("avatar") or "").strip()[:60]
+                        if not prev_avatar.startswith("mdi:"):
+                            prev_avatar = ""
+                        prev_accent = str(prev.get("accent_color") or "").strip()[:24]
+                        if not (prev_role or prev_avatar or prev_accent):
+                            continue
+                        preserved: dict[str, str] = {
+                            "entity_id": prev_id,
+                            "name": str(
+                                prev.get("name")
+                                or updated_tracked.get(prev_id)
+                                or prev_id
+                            ).strip()[:60],
+                        }
+                        if prev_role:
+                            preserved["role"] = prev_role
+                        if prev_avatar:
+                            preserved["avatar"] = prev_avatar
+                        if prev_accent:
+                            preserved["accent_color"] = prev_accent
+                        parsed_cast.append(preserved)
+                        seen_cast_ids.add(prev_id)
 
             if err:
                 errors["cast_overrides_text"] = err
             else:
-                new_options = dict(self._entry.options)
+                new_options = dict(live_entry.options)
                 new_options.update(
                     {
                         CONF_TRACKED_ENTITIES: updated_tracked,
@@ -857,7 +913,8 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Connect a Local LLM (Ollama) or Home Assistant Assist agent and pick House Voice."""
-        current = self._current()
+        live_entry = self._live_entry()
+        current = merge_entry_config(live_entry)
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -898,7 +955,12 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                     current.get(CONF_NARRATOR_PERSONA, PERSONA_OBSERVANT_HOME),
                 )
             ).strip()
-            if mode == MODE_LITE or persona not in FULL_PERSONAS:
+            valid_personas = (
+                {PERSONA_OFF, *FULL_PERSONAS}
+                if mode == MODE_FULL
+                else {PERSONA_OFF, PERSONA_OBSERVANT_HOME}
+            )
+            if persona not in valid_personas:
                 persona = PERSONA_OBSERVANT_HOME
 
             custom_prompt = str(
@@ -911,7 +973,16 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 errors[CONF_CUSTOM_PERSONA_PROMPT] = "prompt_too_long"
 
             if not errors:
-                new_options = dict(self._entry.options)
+                if (
+                    self.hass.config_entries.async_get_entry(live_entry.entry_id)
+                    is not None
+                    and getattr(live_entry, "title", "") != house_name
+                ):
+                    self.hass.config_entries.async_update_entry(
+                        live_entry, title=house_name
+                    )
+                    live_entry = self._live_entry()
+                new_options = dict(live_entry.options)
                 new_options.update(
                     {
                         CONF_HOUSE_NAME: house_name,
@@ -952,7 +1023,7 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                         CONF_CONVERSATION_AGENT_ID
                     ): _conversation_agent_selector(),
                     vol.Optional(CONF_NARRATOR_PERSONA): _persona_selector(
-                        list(FULL_PERSONAS)
+                        [PERSONA_OFF, *FULL_PERSONAS]
                     ),
                     vol.Optional(CONF_CUSTOM_PERSONA_PROMPT): str,
                 }
@@ -969,7 +1040,8 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Configure overnight Quiet Hours, optional notify target, and `person.*` privacy tiers."""
-        current = self._current()
+        live_entry = self._live_entry()
+        current = merge_entry_config(live_entry)
         persons = async_discover_persons(self.hass)
         existing_privacy = (
             dict(current.get(CONF_PERSON_PRIVACY))
@@ -1006,8 +1078,14 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                     if ent_id in user_input and user_input[ent_id] in PRIVACY_TIERS:
                         updated_privacy[ent_id] = str(user_input[ent_id])
 
-                notify_clean = str(user_input.get(CONF_NOTIFY_TARGET) or "").strip()
-                new_options = dict(self._entry.options)
+                notify_clean = str(
+                    user_input.get(
+                        CONF_NOTIFY_TARGET,
+                        current.get(CONF_NOTIFY_TARGET) or "",
+                    )
+                    or ""
+                ).strip()
+                new_options = dict(live_entry.options)
                 new_options.update(
                     {
                         CONF_QUIET_HOURS_START: q_start,
@@ -1019,34 +1097,27 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                 return self.async_create_entry(title="", data=new_options)
 
         fields: dict[Any, Any] = {
-            vol.Optional(
-                CONF_QUIET_HOURS_START,
-                default=str(
-                    current.get(CONF_QUIET_HOURS_START) or DEFAULT_QUIET_HOURS_START
-                ),
-            ): str,
-            vol.Optional(
-                CONF_QUIET_HOURS_END,
-                default=str(
-                    current.get(CONF_QUIET_HOURS_END) or DEFAULT_QUIET_HOURS_END
-                ),
-            ): str,
-            vol.Optional(
-                CONF_NOTIFY_TARGET,
-                default=str(current.get(CONF_NOTIFY_TARGET) or ""),
-            ): str,
+            vol.Optional(CONF_QUIET_HOURS_START): str,
+            vol.Optional(CONF_QUIET_HOURS_END): str,
+            vol.Optional(CONF_NOTIFY_TARGET): str,
+        }
+        suggested: dict[str, Any] = {
+            CONF_QUIET_HOURS_START: str(
+                current.get(CONF_QUIET_HOURS_START) or DEFAULT_QUIET_HOURS_START
+            ),
+            CONF_QUIET_HOURS_END: str(
+                current.get(CONF_QUIET_HOURS_END) or DEFAULT_QUIET_HOURS_END
+            ),
+            CONF_NOTIFY_TARGET: str(current.get(CONF_NOTIFY_TARGET) or ""),
         }
         for ent_id, _ in persons:
-            fields[
-                vol.Optional(
-                    ent_id,
-                    default=existing_privacy.get(ent_id, PRIVACY_DASHBOARD_ONLY),
-                )
-            ] = _privacy_selector()
+            fields[vol.Optional(ent_id)] = _privacy_selector()
+            suggested[ent_id] = existing_privacy.get(ent_id, PRIVACY_DASHBOARD_ONLY)
 
+        schema = self.add_suggested_values_to_schema(vol.Schema(fields), suggested)
         return self.async_show_form(
             step_id="privacy_quiet_hours",
-            data_schema=vol.Schema(fields),
+            data_schema=schema,
             errors=errors,
         )
 
@@ -1054,128 +1125,112 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Adjust daily LLM budget cap, banter/entity cooldowns, batch window, and timeout."""
-        current = self._current()
+        live_entry = self._live_entry()
+        current = merge_entry_config(live_entry)
+
+        def _clamped_option_int(
+            key: str, default: int, min_val: int, max_val: int
+        ) -> int:
+            raw_val = (
+                user_input.get(key)
+                if user_input is not None and key in user_input
+                else current.get(key, default)
+            )
+            try:
+                parsed = int(round(float(raw_val)))
+            except (TypeError, ValueError):
+                parsed = int(current.get(key) or default)
+            return max(min_val, min(max_val, parsed))
 
         if user_input is not None:
-            new_options = dict(self._entry.options)
+            new_options = dict(live_entry.options)
             new_options.update(
                 {
-                    CONF_DAILY_LLM_CAP: max(
+                    CONF_DAILY_LLM_CAP: _clamped_option_int(
+                        CONF_DAILY_LLM_CAP,
+                        DEFAULT_DAILY_LLM_CAP,
                         MIN_DAILY_LLM_CAP,
-                        min(
-                            MAX_DAILY_LLM_CAP,
-                            int(
-                                user_input.get(
-                                    CONF_DAILY_LLM_CAP, DEFAULT_DAILY_LLM_CAP
-                                )
-                            ),
-                        ),
+                        MAX_DAILY_LLM_CAP,
                     ),
-                    CONF_GLOBAL_BANTER_COOLDOWN_MIN: max(
+                    CONF_GLOBAL_BANTER_COOLDOWN_MIN: _clamped_option_int(
+                        CONF_GLOBAL_BANTER_COOLDOWN_MIN,
+                        DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
                         MIN_GLOBAL_BANTER_COOLDOWN_MIN,
-                        min(
-                            MAX_GLOBAL_BANTER_COOLDOWN_MIN,
-                            int(
-                                user_input.get(
-                                    CONF_GLOBAL_BANTER_COOLDOWN_MIN,
-                                    DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
-                                )
-                            ),
-                        ),
+                        MAX_GLOBAL_BANTER_COOLDOWN_MIN,
                     ),
-                    CONF_PER_ENTITY_COOLDOWN_MIN: max(
+                    CONF_PER_ENTITY_COOLDOWN_MIN: _clamped_option_int(
+                        CONF_PER_ENTITY_COOLDOWN_MIN,
+                        DEFAULT_PER_ENTITY_COOLDOWN_MIN,
                         MIN_PER_ENTITY_COOLDOWN_MIN,
-                        min(
-                            MAX_PER_ENTITY_COOLDOWN_MIN,
-                            int(
-                                user_input.get(
-                                    CONF_PER_ENTITY_COOLDOWN_MIN,
-                                    DEFAULT_PER_ENTITY_COOLDOWN_MIN,
-                                )
-                            ),
-                        ),
+                        MAX_PER_ENTITY_COOLDOWN_MIN,
                     ),
-                    CONF_BATCH_WINDOW_SEC: max(
+                    CONF_BATCH_WINDOW_SEC: _clamped_option_int(
+                        CONF_BATCH_WINDOW_SEC,
+                        DEFAULT_BATCH_WINDOW_SEC,
                         MIN_BATCH_WINDOW_SEC,
-                        min(
-                            MAX_BATCH_WINDOW_SEC,
-                            int(
-                                user_input.get(
-                                    CONF_BATCH_WINDOW_SEC, DEFAULT_BATCH_WINDOW_SEC
-                                )
-                            ),
-                        ),
+                        MAX_BATCH_WINDOW_SEC,
                     ),
-                    CONF_LLM_TIMEOUT_SEC: max(
+                    CONF_LLM_TIMEOUT_SEC: _clamped_option_int(
+                        CONF_LLM_TIMEOUT_SEC,
+                        DEFAULT_LLM_TIMEOUT_SEC,
                         MIN_LLM_TIMEOUT_SEC,
-                        min(
-                            MAX_LLM_TIMEOUT_SEC,
-                            int(
-                                user_input.get(
-                                    CONF_LLM_TIMEOUT_SEC, DEFAULT_LLM_TIMEOUT_SEC
-                                )
-                            ),
-                        ),
+                        MAX_LLM_TIMEOUT_SEC,
                     ),
                 }
             )
             return self.async_create_entry(title="", data=new_options)
 
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_DAILY_LLM_CAP,
-                    default=int(
-                        current.get(CONF_DAILY_LLM_CAP) or DEFAULT_DAILY_LLM_CAP
+        def _int_box_selector(min_val: int, max_val: int) -> Any:
+            return selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=min_val,
+                    max=max_val,
+                    step=1,
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            )
+
+        suggested = {
+            CONF_DAILY_LLM_CAP: int(
+                current.get(CONF_DAILY_LLM_CAP) or DEFAULT_DAILY_LLM_CAP
+            ),
+            CONF_GLOBAL_BANTER_COOLDOWN_MIN: int(
+                current.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN)
+                or DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN
+            ),
+            CONF_PER_ENTITY_COOLDOWN_MIN: int(
+                current.get(CONF_PER_ENTITY_COOLDOWN_MIN)
+                or DEFAULT_PER_ENTITY_COOLDOWN_MIN
+            ),
+            CONF_BATCH_WINDOW_SEC: int(
+                current.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
+            ),
+            CONF_LLM_TIMEOUT_SEC: int(
+                current.get(CONF_LLM_TIMEOUT_SEC) or DEFAULT_LLM_TIMEOUT_SEC
+            ),
+        }
+        schema = self.add_suggested_values_to_schema(
+            vol.Schema(
+                {
+                    vol.Optional(CONF_DAILY_LLM_CAP): _int_box_selector(
+                        MIN_DAILY_LLM_CAP, MAX_DAILY_LLM_CAP
                     ),
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_DAILY_LLM_CAP, max=MAX_DAILY_LLM_CAP),
-                ),
-                vol.Optional(
-                    CONF_GLOBAL_BANTER_COOLDOWN_MIN,
-                    default=int(
-                        current.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN)
-                        or DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN
+                    vol.Optional(
+                        CONF_GLOBAL_BANTER_COOLDOWN_MIN
+                    ): _int_box_selector(
+                        MIN_GLOBAL_BANTER_COOLDOWN_MIN, MAX_GLOBAL_BANTER_COOLDOWN_MIN
                     ),
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(
-                        min=MIN_GLOBAL_BANTER_COOLDOWN_MIN,
-                        max=MAX_GLOBAL_BANTER_COOLDOWN_MIN,
+                    vol.Optional(CONF_PER_ENTITY_COOLDOWN_MIN): _int_box_selector(
+                        MIN_PER_ENTITY_COOLDOWN_MIN, MAX_PER_ENTITY_COOLDOWN_MIN
                     ),
-                ),
-                vol.Optional(
-                    CONF_PER_ENTITY_COOLDOWN_MIN,
-                    default=int(
-                        current.get(CONF_PER_ENTITY_COOLDOWN_MIN)
-                        or DEFAULT_PER_ENTITY_COOLDOWN_MIN
+                    vol.Optional(CONF_BATCH_WINDOW_SEC): _int_box_selector(
+                        MIN_BATCH_WINDOW_SEC, MAX_BATCH_WINDOW_SEC
                     ),
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(
-                        min=MIN_PER_ENTITY_COOLDOWN_MIN,
-                        max=MAX_PER_ENTITY_COOLDOWN_MIN,
+                    vol.Optional(CONF_LLM_TIMEOUT_SEC): _int_box_selector(
+                        MIN_LLM_TIMEOUT_SEC, MAX_LLM_TIMEOUT_SEC
                     ),
-                ),
-                vol.Optional(
-                    CONF_BATCH_WINDOW_SEC,
-                    default=int(
-                        current.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
-                    ),
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_BATCH_WINDOW_SEC, max=MAX_BATCH_WINDOW_SEC),
-                ),
-                vol.Optional(
-                    CONF_LLM_TIMEOUT_SEC,
-                    default=int(
-                        current.get(CONF_LLM_TIMEOUT_SEC) or DEFAULT_LLM_TIMEOUT_SEC
-                    ),
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_LLM_TIMEOUT_SEC, max=MAX_LLM_TIMEOUT_SEC),
-                ),
-            }
+                }
+            ),
+            suggested,
         )
         return self.async_show_form(step_id="rate_limits", data_schema=schema)

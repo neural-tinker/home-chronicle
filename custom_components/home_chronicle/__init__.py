@@ -44,9 +44,11 @@ from .const import (
     CONF_DAILY_LLM_CAP,
     CONF_GLOBAL_BANTER_COOLDOWN_MIN,
     CONF_HOUSE_NAME,
+    CONF_LLM_TIMEOUT_SEC,
     CONF_NARRATOR_PERSONA,
     CONF_OPERATING_MODE,
     CONF_PER_ENTITY_COOLDOWN_MIN,
+    CONF_PERSON_PRIVACY,
     CONF_TRACKED_ENTITIES,
     DEFAULT_AUTO_CAST_APPLIANCES,
     DEFAULT_BATCH_WINDOW_SEC,
@@ -54,6 +56,7 @@ from .const import (
     DEFAULT_DAILY_LLM_CAP,
     DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
     DEFAULT_HOUSE_NAME,
+    DEFAULT_LLM_TIMEOUT_SEC,
     DEFAULT_PER_ENTITY_COOLDOWN_MIN,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
@@ -63,11 +66,13 @@ from .const import (
     MAX_CUSTOM_PERSONA_CHARS,
     MAX_DAILY_LLM_CAP,
     MAX_GLOBAL_BANTER_COOLDOWN_MIN,
+    MAX_LLM_TIMEOUT_SEC,
     MAX_PER_ENTITY_COOLDOWN_MIN,
     MAX_PROMPT_TOPIC_CHARS,
     MIN_BATCH_WINDOW_SEC,
     MIN_DAILY_LLM_CAP,
     MIN_GLOBAL_BANTER_COOLDOWN_MIN,
+    MIN_LLM_TIMEOUT_SEC,
     MIN_PER_ENTITY_COOLDOWN_MIN,
     MODE_FULL,
     MODE_LITE,
@@ -75,6 +80,8 @@ from .const import (
     PERSONA_OBSERVANT_HOME,
     PERSONA_OFF,
     PLATFORMS,
+    PRIVACY_DASHBOARD_ONLY,
+    PRIVACY_TIERS,
     SERVICE_CLEAR_CHAT_HISTORY,
     SERVICE_DISMISS_CHAT_MESSAGE,
     SERVICE_PROMPT_BANTER,
@@ -83,12 +90,14 @@ from .const import (
 )
 from .discovery import (
     _safe_entity_registry,
+    async_discover_persons,
     async_discover_tracked_entities,
     async_list_selectable_entities,
     build_auto_cast_member,
     format_entity_live_status,
     is_disallowed_cast_entity,
     is_entity_currently_active,
+    resolve_user_person_identity,
 )
 from .engine import HomeChronicleEngine
 from .llm import HomeChronicleLlmGovernor
@@ -298,7 +307,10 @@ def _register_services(hass: HomeAssistant) -> None:
         topic = " ".join(str(call.data.get("topic") or "").split())[
             :MAX_PROMPT_TOPIC_CHARS
         ]
-        result = await rt.engine.async_prompt_banter(topic=topic)
+        result = await rt.engine.async_prompt_banter(
+            topic=topic,
+            caller_user=caller if has_user else None,
+        )
         if call.return_response:
             return result
         return None
@@ -444,13 +456,16 @@ async def async_setup_entry(
     engine = HomeChronicleEngine(hass, store, llm, gatekeeper)
     engine.update_config(merged_cfg)
 
+    def _live_entry() -> ConfigEntry:
+        return hass.config_entries.async_get_entry(entry.entry_id) or entry
+
     async def _ws_prompt_banter(
-        payload: dict[str, Any], **_kwargs: Any
+        payload: dict[str, Any], user: Any = None, **_kwargs: Any
     ) -> dict[str, Any]:
         topic = " ".join(str(payload.get("topic") or "").split())[
             :MAX_PROMPT_TOPIC_CHARS
         ]
-        return await engine.async_prompt_banter(topic=topic)
+        return await engine.async_prompt_banter(topic=topic, caller_user=user)
 
     async def _ws_suggest_cast_entities(
         is_admin: bool = False, **_kwargs: Any
@@ -526,7 +541,7 @@ async def async_setup_entry(
     ) -> dict[str, Any]:
         if not is_admin:
             raise Unauthorized
-        snapshot_cfg = merge_entry_config(entry)
+        snapshot_cfg = merge_entry_config(_live_entry())
         mode = str(
             payload.get(CONF_OPERATING_MODE)
             or snapshot_cfg.get(CONF_OPERATING_MODE)
@@ -558,7 +573,8 @@ async def async_setup_entry(
                 )
 
         async with setup_commit_lock:
-            cur_cfg = merge_entry_config(entry)
+            live_entry = _live_entry()
+            cur_cfg = merge_entry_config(live_entry)
             allowed_personas = (
                 {PERSONA_OFF, *FULL_PERSONAS}
                 if mode == MODE_FULL
@@ -667,7 +683,7 @@ async def async_setup_entry(
                 ):
                     raise ValueError(f"Invalid integer value for '{field_name}'.")
                 try:
-                    parsed = int(raw_val)
+                    parsed = int(round(float(raw_val)))
                 except (TypeError, ValueError) as err:
                     raise ValueError(f"Invalid integer value for '{field_name}'.") from err
                 return max(min_val, min(max_val, parsed))
@@ -706,8 +722,15 @@ async def async_setup_entry(
                 MAX_BATCH_WINDOW_SEC,
                 CONF_BATCH_WINDOW_SEC,
             )
+            llm_timeout_sec = _coerce_clamped_int(
+                payload.get(CONF_LLM_TIMEOUT_SEC),
+                int(cur_cfg.get(CONF_LLM_TIMEOUT_SEC) or DEFAULT_LLM_TIMEOUT_SEC),
+                MIN_LLM_TIMEOUT_SEC,
+                MAX_LLM_TIMEOUT_SEC,
+                CONF_LLM_TIMEOUT_SEC,
+            )
 
-            new_options = dict(entry.options)
+            new_options = dict(live_entry.options)
             new_options.update(
                 {
                     CONF_HOUSE_NAME: house_name,
@@ -723,14 +746,18 @@ async def async_setup_entry(
                     CONF_GLOBAL_BANTER_COOLDOWN_MIN: global_cd,
                     CONF_PER_ENTITY_COOLDOWN_MIN: entity_cd,
                     CONF_BATCH_WINDOW_SEC: batch_sec,
+                    CONF_LLM_TIMEOUT_SEC: llm_timeout_sec,
                 }
             )
-            hass.config_entries.async_update_entry(entry, options=new_options)
-            refreshed_cfg = merge_entry_config(entry)
+            hass.config_entries.async_update_entry(
+                live_entry, title=house_name, options=new_options
+            )
+            refreshed_cfg = merge_entry_config(_live_entry())
             runtime_data.config = refreshed_cfg
             if isinstance(hass.data.get(DOMAIN), dict):
                 hass.data[DOMAIN]["config"] = refreshed_cfg
             engine.update_config(refreshed_cfg)
+            store.bump_revision()
             await store.async_save_now()
             store.notify_subscribers()
             return {
@@ -739,6 +766,52 @@ async def async_setup_entry(
                 "tracked_count": len(updated_tracked),
             }
 
+    async def _ws_update_person_privacy(
+        payload: dict[str, Any],
+        user: Any = None,
+        is_admin: bool = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        entity_id = str(payload.get("entity_id") or "").strip().lower()
+        if not entity_id.startswith("person.") or "." not in entity_id:
+            raise ValueError("Invalid person entity_id.")
+        tier = str(payload.get("tier") or "").strip().lower()
+        if tier not in PRIVACY_TIERS:
+            raise ValueError(f"Invalid privacy tier '{tier}'.")
+
+        caller_info = resolve_user_person_identity(hass, user)
+        if not is_admin and caller_info.get("person_entity_id") != entity_id:
+            raise Unauthorized
+
+        async with setup_commit_lock:
+            live_entry = _live_entry()
+            cur_cfg = merge_entry_config(live_entry)
+            existing_privacy = (
+                dict(cur_cfg.get(CONF_PERSON_PRIVACY))
+                if isinstance(cur_cfg.get(CONF_PERSON_PRIVACY), dict)
+                else {}
+            )
+            if hass.states.get(entity_id) is None and entity_id not in existing_privacy:
+                raise ValueError(f"Unknown person entity '{entity_id}'.")
+
+            updated_privacy = dict(existing_privacy)
+            for p_id, _ in async_discover_persons(hass):
+                updated_privacy.setdefault(p_id, PRIVACY_DASHBOARD_ONLY)
+            updated_privacy[entity_id] = tier
+
+            new_options = dict(live_entry.options)
+            new_options[CONF_PERSON_PRIVACY] = updated_privacy
+            hass.config_entries.async_update_entry(live_entry, options=new_options)
+            refreshed_cfg = merge_entry_config(_live_entry())
+            runtime_data.config = refreshed_cfg
+            if isinstance(hass.data.get(DOMAIN), dict):
+                hass.data[DOMAIN]["config"] = refreshed_cfg
+            engine.update_config(refreshed_cfg)
+            store.bump_revision()
+            await store.async_save_now()
+            store.notify_subscribers()
+            return {"entity_id": entity_id, "tier": tier}
+
     store.register_action_handler("prompt_banter", _ws_prompt_banter)
     store.register_action_handler("suggest_cast_entities", _ws_suggest_cast_entities)
     store.register_action_handler(
@@ -746,6 +819,9 @@ async def async_setup_entry(
     )
     store.register_action_handler(
         "configure_chronicle_setup", _ws_configure_chronicle_setup
+    )
+    store.register_action_handler(
+        "update_person_privacy", _ws_update_person_privacy
     )
 
     await engine.async_start()
@@ -776,6 +852,8 @@ async def async_setup_entry(
         if isinstance(hass.data.get(DOMAIN), dict):
             hass.data[DOMAIN]["config"] = new_cfg
         engine.update_config(new_cfg)
+        store.bump_revision()
+        store.schedule_debounced_save()
         store.notify_subscribers()
 
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
@@ -19,9 +20,13 @@ from .const import (
     DISCOVERY_MAX_PRESELECTED,
     DOMAIN,
     HOUSE_FIXTURE_ARCHETYPE,
+    HUMAN_DEFAULT_AVATAR_ICON,
+    HUMAN_SENDER_ROLE,
     MAX_CAST_MEMBERS,
     MAX_CAST_RIVALS_CHARS,
     POWER_ACTIVE_MIN_W,
+    PRIVACY_DASHBOARD_ONLY,
+    PRIVACY_TIERS,
 )
 
 _ACTIVE_STRING_STATES: frozenset[str] = frozenset(
@@ -309,13 +314,22 @@ def is_entity_currently_active(entity_id: str, state: State | None) -> bool:
 
     if domain == "sensor":
         dc = infer_effective_device_class(entity_id, state)
-        unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower()
-        if dc == "power" or unit in {"w", "kw"}:
+        unit_raw = str(state.attributes.get("unit_of_measurement") or "").strip()
+        unit_low = unit_raw.lower()
+        if dc == "power" or unit_low in {"w", "kw", "mw"}:
             try:
-                watts = float(state.state) * (1000.0 if unit == "kw" else 1.0)
-                return watts >= POWER_ACTIVE_MIN_W
+                numeric = float(state.state)
             except (TypeError, ValueError):
                 return False
+            if unit_raw == "MW":
+                watts = numeric * 1_000_000.0
+            elif unit_low == "kw":
+                watts = numeric * 1000.0
+            elif unit_raw == "mW":
+                watts = numeric / 1000.0
+            else:
+                watts = numeric
+            return watts >= POWER_ACTIVE_MIN_W
         return raw_val in _ACTIVE_STRING_STATES
 
     return raw_val in _ACTIVE_STRING_STATES
@@ -673,6 +687,168 @@ def async_discover_persons(hass: HomeAssistant) -> list[tuple[str, str]]:
         friendly = _resolve_friendly_name(state.entity_id, state, None)
         persons.append((state.entity_id, friendly))
     return persons
+
+
+def sanitize_person_avatar_image(raw_url: Any) -> str:
+    """Return a safe `entity_picture` URL stripped of `?authSig=` tokens and dangerous schemes."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return ""
+    lower = text.lower()
+    if lower.startswith(("javascript:", "vbscript:", "data:text/")):
+        return ""
+    if lower.startswith("data:image/"):
+        return text[:4096]
+    if not (
+        text.startswith("/")
+        or lower.startswith(("https://", "http://"))
+    ):
+        return ""
+    if text.startswith("//"):
+        return ""
+    try:
+        parts = urlsplit(text)
+        filtered_query = urlencode(
+            [
+                (k, v)
+                for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() != "authsig"
+            ]
+        )
+        cleaned = urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, filtered_query, "")
+        )
+    except Exception:
+        return ""
+    return cleaned[:320]
+
+
+def resolve_user_person_identity(
+    hass: HomeAssistant,
+    user: Any = None,
+    *,
+    fallback_user_id: str | None = None,
+) -> dict[str, Any]:
+    """Resolve a Home Assistant caller (`User`) to their linked `person.*` entity, name, and avatar."""
+    user_id = str(getattr(user, "id", None) or fallback_user_id or "").strip()
+    user_name = str(getattr(user, "name", None) or "").strip()
+    has_user = bool(user_id or user_name)
+
+    matched_state: State | None = None
+    person_states = sorted(hass.states.async_all("person"), key=lambda st: st.entity_id)
+
+    if user_id:
+        for st in person_states:
+            attr_uid = str(st.attributes.get("user_id") or "").strip()
+            if attr_uid and attr_uid == user_id:
+                matched_state = st
+                break
+
+    if matched_state is None and user_name:
+        target_low = user_name.lower()
+        unlinked_matches = [
+            st
+            for st in person_states
+            if not str(st.attributes.get("user_id") or "").strip()
+            and _resolve_friendly_name(st.entity_id, st, None).strip().lower()
+            == target_low
+        ]
+        if len(unlinked_matches) == 1:
+            matched_state = unlinked_matches[0]
+
+    person_entity_id = matched_state.entity_id if matched_state is not None else None
+    friendly = (
+        _resolve_friendly_name(matched_state.entity_id, matched_state, None).strip()
+        if matched_state is not None
+        else ""
+    )
+    resolved_name = (friendly or user_name or ("Household Member" if has_user else ""))[:60]
+
+    raw_icon = (
+        str(matched_state.attributes.get("icon") or "").strip()
+        if matched_state is not None and matched_state.attributes
+        else ""
+    )
+    avatar_icon = (
+        raw_icon if raw_icon.startswith("mdi:") else HUMAN_DEFAULT_AVATAR_ICON
+    )
+    avatar_image = (
+        sanitize_person_avatar_image(matched_state.attributes.get("entity_picture"))
+        if matched_state is not None and matched_state.attributes
+        else ""
+    )
+
+    return {
+        "has_user": has_user,
+        "user_id": user_id or None,
+        "person_entity_id": person_entity_id,
+        "name": resolved_name,
+        "role": HUMAN_SENDER_ROLE,
+        "avatar": avatar_icon,
+        "avatar_image": avatar_image,
+    }
+
+
+def async_list_person_profiles(
+    hass: HomeAssistant,
+    person_privacy: dict[str, str] | None = None,
+    *,
+    caller_person_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return structured `person.*` profiles with privacy tier, avatar, and `is_self` flag."""
+    privacy_map = dict(person_privacy) if isinstance(person_privacy, dict) else {}
+    seen_ids: set[str] = set()
+    profiles: list[dict[str, Any]] = []
+
+    for st in sorted(hass.states.async_all("person"), key=lambda item: item.entity_id):
+        ent_id = st.entity_id
+        seen_ids.add(ent_id)
+        raw_tier = str(privacy_map.get(ent_id) or PRIVACY_DASHBOARD_ONLY).strip()
+        tier = raw_tier if raw_tier in PRIVACY_TIERS else PRIVACY_DASHBOARD_ONLY
+        raw_icon = str(st.attributes.get("icon") or "").strip() if st.attributes else ""
+        profiles.append(
+            {
+                "entity_id": ent_id,
+                "name": _resolve_friendly_name(ent_id, st, None)[:60],
+                "tier": tier,
+                "is_self": bool(caller_person_id and ent_id == caller_person_id),
+                "avatar": raw_icon
+                if raw_icon.startswith("mdi:")
+                else HUMAN_DEFAULT_AVATAR_ICON,
+                "entity_picture": (
+                    sanitize_person_avatar_image(st.attributes.get("entity_picture"))
+                    if st.attributes
+                    else ""
+                ),
+            }
+        )
+
+    for raw_ent_id, raw_tier in sorted(privacy_map.items()):
+        ent_id = str(raw_ent_id or "").strip()
+        if not ent_id.startswith("person.") or ent_id in seen_ids:
+            continue
+        seen_ids.add(ent_id)
+        tier = str(raw_tier).strip()
+        profiles.append(
+            {
+                "entity_id": ent_id,
+                "name": ent_id.split(".", 1)[-1].replace("_", " ").title()[:60],
+                "tier": tier if tier in PRIVACY_TIERS else PRIVACY_DASHBOARD_ONLY,
+                "is_self": bool(caller_person_id and ent_id == caller_person_id),
+                "avatar": HUMAN_DEFAULT_AVATAR_ICON,
+                "entity_picture": "",
+            }
+        )
+
+    profiles.sort(
+        key=lambda item: (
+            0 if item["is_self"] else 1,
+            str(item["name"]).lower(),
+            str(item["entity_id"]),
+        )
+    )
+    return profiles
+
 
 
 def async_discover_conversation_agents(

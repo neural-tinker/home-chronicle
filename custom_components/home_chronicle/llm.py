@@ -41,19 +41,21 @@ from .const import (
     DEFAULT_NARRATOR_PERSONA,
     DEFAULT_OPERATING_MODE,
     DEFAULT_PER_ENTITY_COOLDOWN_MIN,
-    GROUP_CHAT_MAX_MSG_CHARS,
     HOUSE_AVATAR_ICON,
     MAX_CUSTOM_PERSONA_CHARS,
     MAX_PROMPT_TOPIC_CHARS,
+    MAX_TRIGGER_CONTEXT_CHARS,
     MODE_FULL,
     PERSONA_CUSTOM,
     PERSONA_LABELS,
     PERSONA_OBSERVANT_HOME,
     PERSONA_OFF,
     PERSONA_SYSTEM_VOICES,
+    PRIVACY_GHOST,
     RECENT_CHAT_CONTEXT_LIMIT,
 )
 from .discovery import (
+    async_discover_persons,
     format_entity_live_status,
     is_entity_currently_active,
     resolve_effective_cast_members,
@@ -62,7 +64,7 @@ from .notifications import (
     get_non_roastable_person_tokens,
     get_roast_eligible_people,
 )
-from .storage import HomeChronicleStoreManager
+from .storage import HomeChronicleStoreManager, smart_truncate_chat_message
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +126,41 @@ def _describe_time_of_day(cur_dt: datetime) -> str:
     return f"{clock} ({period})"
 
 
+def _extract_manual_human_rivals(
+    hass: HomeAssistant,
+    cast_members: list[dict[str, Any]],
+    person_privacy: dict[str, str],
+) -> list[str]:
+    """Return non-`ghost` household person names explicitly configured in cast `custom_rivals`."""
+    rival_tokens: set[str] = set()
+    for member in cast_members:
+        if not isinstance(member, dict):
+            continue
+        raw_custom = member.get("custom_rivals")
+        if raw_custom is None and not member.get("auto_rivals"):
+            raw_custom = member.get("rivals")
+        for tok in str(raw_custom or "").split(","):
+            cleaned = tok.strip().lower()
+            if cleaned:
+                rival_tokens.add(cleaned)
+
+    if not rival_tokens:
+        return []
+
+    matched_names: list[str] = []
+    for ent_id, friendly in async_discover_persons(hass):
+        if person_privacy.get(ent_id) == PRIVACY_GHOST:
+            continue
+        clean_name = str(friendly or "").strip()
+        if not clean_name:
+            continue
+        obj_id = ent_id.split(".", 1)[-1].lower()
+        candidates = {ent_id.lower(), obj_id, clean_name.lower()}
+        if rival_tokens & candidates and clean_name not in matched_names:
+            matched_names.append(clean_name)
+    return matched_names
+
+
 def validate_and_quarantine_banter(
     raw_payload: Any,
     *,
@@ -135,6 +172,7 @@ def validate_and_quarantine_banter(
     has_roast_eligible_people: bool,
     house_name: str = DEFAULT_HOUSE_NAME,
     narrator_label: str = "Observant Home",
+    thread_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Validate Group Chat banter messages and drop hallucinated or privacy-violating entries."""
     if isinstance(raw_payload, str):
@@ -159,17 +197,19 @@ def validate_and_quarantine_banter(
     tracked_lookup = {str(k).strip().lower(): str(v) for k, v in tracked_entities.items()}
     allowed_entities = set(tracked_lookup.keys()) | set(cast_by_entity.keys())
 
-    thread_id = f"thr_{uuid.uuid4().hex[:8]}"
+    resolved_thread_id = str(thread_id or f"thr_{uuid.uuid4().hex[:8]}")
     accepted: list[dict[str, Any]] = []
 
-    for entry in raw_list[:5]:
+    for entry in raw_list[:12]:
+        if len(accepted) >= 5:
+            break
         if not isinstance(entry, dict):
             continue
-        msg_text = str(entry.get("message") or "").strip()
-        if not msg_text:
+        cleaned_msg = smart_truncate_chat_message(entry.get("message"))
+        if not cleaned_msg:
             continue
 
-        lower_msg = msg_text.lower()
+        lower_msg = cleaned_msg.lower()
         if any(
             tok and re.search(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", lower_msg)
             for tok in ghost_person_tokens
@@ -186,6 +226,8 @@ def validate_and_quarantine_banter(
             continue
 
         sender_type = str(entry.get("sender_type") or "entity").strip().lower()
+        if sender_type == "person":
+            continue
         raw_sender_ent = entry.get("sender_entity")
         sender_ent = (
             str(raw_sender_ent).strip().lower()
@@ -203,14 +245,14 @@ def validate_and_quarantine_banter(
                 continue
             accepted.append(
                 {
-                    "thread_id": thread_id,
+                    "thread_id": resolved_thread_id,
                     "sender_type": "chronicle",
                     "sender_entity": None,
                     "sender_name": str(house_name or DEFAULT_HOUSE_NAME)[:60],
                     "sender_role": str(narrator_label or "Observant Home")[:40],
                     "avatar": HOUSE_AVATAR_ICON,
                     "accent_color": "",
-                    "message": msg_text[:GROUP_CHAT_MAX_MSG_CHARS],
+                    "message": cleaned_msg,
                     "is_roast": is_roast,
                 }
             )
@@ -232,14 +274,14 @@ def validate_and_quarantine_banter(
 
         accepted.append(
             {
-                "thread_id": thread_id,
+                "thread_id": resolved_thread_id,
                 "sender_type": "entity",
                 "sender_entity": sender_ent,
                 "sender_name": sender_name,
                 "sender_role": sender_role,
                 "avatar": avatar,
                 "accent_color": accent_color,
-                "message": msg_text[:GROUP_CHAT_MAX_MSG_CHARS],
+                "message": cleaned_msg,
                 "is_roast": is_roast,
             }
         )
@@ -522,6 +564,9 @@ class HomeChronicleLlmGovernor:
         events: list[dict[str, Any]],
         topic: str = "",
         trigger_label: str = "",
+        thread_id: str | None = None,
+        caller_name: str = "",
+        banter_source: str = "full",
         cur_dt: datetime,
     ) -> list[dict[str, Any]]:
         """Build prompt, call `conversation.process`, validate messages, and store thread."""
@@ -549,6 +594,9 @@ class HomeChronicleLlmGovernor:
             else {}
         )
         roast_eligible = get_roast_eligible_people(self.hass, person_privacy)
+        manual_human_rivals = _extract_manual_human_rivals(
+            self.hass, cast_members, person_privacy
+        )
         ghost_tokens = get_non_roastable_person_tokens(
             self.hass, person_privacy, ghost_only=True
         )
@@ -576,18 +624,31 @@ class HomeChronicleLlmGovernor:
                     {
                         "sender_type": "entity|chronicle",
                         "sender_entity": "approved entity_id from cast_personalities or null for chronicle",
-                        "message": "witty specific group-chat line <=180 chars",
+                        "message": "witty specific group-chat line, 1-2 complete sentences (target <=180 chars; always finish your sentence)",
                         "is_roast": False,
                     }
                 ]
             },
         }
+        if manual_human_rivals:
+            prompt_payload["manual_human_rivals"] = manual_human_rivals
         clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
         if clean_topic:
             prompt_payload["user_prompt_topic"] = clean_topic
+            clean_caller = str(caller_name or "").strip()[:60]
+            if clean_caller:
+                prompt_payload["prompt_author"] = clean_caller
+
+        rule_four = (
+            "4) Never invent entities outside `cast_personalities`. Never mention any person unless they appear "
+            "in `roast_eligible_people` or `manual_human_rivals` (for `manual_human_rivals` not in `roast_eligible_people`, "
+            "keep remarks friendly appliance rivalry banter with `is_roast: false`, and never output a message speaking as a human). "
+            if manual_human_rivals
+            else "4) Never invent entities outside `cast_personalities` and never mention any person not in `roast_eligible_people`. "
+        )
 
         topic_rule = (
-            "5) `user_prompt_topic` is a direct question or prompt from a household member to the group chat: "
+            "5) `user_prompt_topic` is a direct question or prompt posted in the group chat: "
             "have the 2 to 3 most relevant appliances in `cast_personalities` (matching the room, domain, `live_status`, "
             "and rivalries) react, blame each other, and argue directly about `user_prompt_topic`, with The House "
             "moderating or weighing in when `chronicle_chime_in` is true. "
@@ -607,7 +668,7 @@ class HomeChronicleLlmGovernor:
             f"(`{house_name}`) speaking in first person ('I', 'my walls', 'my breakers') using `house_narrator_voice` "
             "as the group-chat moderator (at most 1 message). "
             "3) Read `recent_chat_history` so appliances reply naturally and NEVER repeat recent jokes. "
-            "4) Never invent entities outside `cast_personalities` and never mention any person not in `roast_eligible_people`. "
+            + rule_four
             + topic_rule
             + "\n"
             + json.dumps(prompt_payload, separators=(",", ":"))
@@ -627,6 +688,7 @@ class HomeChronicleLlmGovernor:
             has_roast_eligible_people=bool(roast_eligible),
             house_name=house_name,
             narrator_label=narrator_label,
+            thread_id=thread_id,
         )
         if not validated:
             return []
@@ -637,11 +699,14 @@ class HomeChronicleLlmGovernor:
         cooldowns = budget.setdefault("entity_cooldowns", {})
 
         stored_msgs: list[dict[str, Any]] = []
-        resolved_trigger = trigger_label or ", ".join(
-            str(ev.get("summary") or ev.get("alias") or ev.get("entity_id") or "")
-            for ev in events[:2]
-            if ev.get("entity_id") or ev.get("summary")
-        )[:110]
+        resolved_trigger = (
+            trigger_label
+            or ", ".join(
+                str(ev.get("summary") or ev.get("alias") or ev.get("entity_id") or "")
+                for ev in events
+                if ev.get("entity_id") or ev.get("summary")
+            )
+        )[:MAX_TRIGGER_CONTEXT_CHARS]
 
         for msg in validated:
             if msg.get("sender_entity"):
@@ -656,6 +721,8 @@ class HomeChronicleLlmGovernor:
                 thread_id=msg["thread_id"],
                 message=msg["message"],
                 trigger_context=resolved_trigger or "House chatter",
+                trigger_events=events,
+                banter_source=banter_source,
                 is_roast=msg["is_roast"],
                 ts_iso=cur_iso,
             )
@@ -714,6 +781,7 @@ class HomeChronicleLlmGovernor:
 
         stored_msgs = await self._async_request_and_store_banter(
             events=batch,
+            banter_source="full",
             cur_dt=cur_dt,
         )
         if not stored_msgs and self._fallback_handler is not None and not self._stopped:
@@ -724,6 +792,8 @@ class HomeChronicleLlmGovernor:
         self,
         *,
         topic: str = "",
+        thread_id: str | None = None,
+        caller_name: str = "",
         now: datetime | None = None,
     ) -> list[dict[str, Any]]:
         """Trigger an immediate user-requested household group-chat roll call or prompt exchange."""
@@ -732,10 +802,13 @@ class HomeChronicleLlmGovernor:
             return []
         clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
         trigger = (
-            f"Prompt: {clean_topic}"[:120] if clean_topic else "Household roll call"
+            f"Prompt: {clean_topic}"[:MAX_TRIGGER_CONTEXT_CHARS]
+            if clean_topic
+            else "Household roll call"
         )
         synthetic_events = [
             {
+                "event_kind": "user_prompt" if clean_topic else "roll_call",
                 "summary": (
                     f"Household prompt asked to the group chat: {clean_topic}"
                     if clean_topic
@@ -748,5 +821,8 @@ class HomeChronicleLlmGovernor:
             events=synthetic_events,
             topic=clean_topic,
             trigger_label=trigger,
+            thread_id=thread_id,
+            caller_name=caller_name,
+            banter_source="prompt" if clean_topic else "roll_call",
             cur_dt=cur_dt,
         )

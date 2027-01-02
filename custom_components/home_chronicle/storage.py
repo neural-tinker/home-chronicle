@@ -38,9 +38,11 @@ from .const import (
     CONF_DAILY_LLM_CAP,
     CONF_GLOBAL_BANTER_COOLDOWN_MIN,
     CONF_HOUSE_NAME,
+    CONF_LLM_TIMEOUT_SEC,
     CONF_NARRATOR_PERSONA,
     CONF_OPERATING_MODE,
     CONF_PER_ENTITY_COOLDOWN_MIN,
+    CONF_PERSON_PRIVACY,
     CONF_QUIET_HOURS_END,
     CONF_QUIET_HOURS_START,
     CONF_TRACKED_ENTITIES,
@@ -51,6 +53,7 @@ from .const import (
     DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
     DEFAULT_GLOBAL_SETTINGS,
     DEFAULT_HOUSE_NAME,
+    DEFAULT_LLM_TIMEOUT_SEC,
     DEFAULT_NARRATOR_PERSONA,
     DEFAULT_OPERATING_MODE,
     DEFAULT_PER_ENTITY_COOLDOWN_MIN,
@@ -58,10 +61,14 @@ from .const import (
     DEFAULT_QUIET_HOURS_START,
     GROUP_CHAT_MAX_MSG_CHARS,
     GROUP_CHAT_RING_CAP,
+    GROUP_CHAT_SOFT_MSG_CHARS,
     HOUSE_AVATAR_ICON,
     MAX_CARD_SETTINGS_ENTRIES,
+    MAX_TRIGGER_CONTEXT_CHARS,
+    MAX_TRIGGER_EVENTS_STORED,
     MEDIA_STORAGE_SUBDIR,
     PERSONA_LABELS,
+    PRIVACY_GHOST,
     RECOMMENDED_MAX_CAST,
     RECOMMENDED_MIN_CAST,
     STATE_SAVE_DEBOUNCE_SEC,
@@ -71,16 +78,138 @@ from .const import (
 from .discovery import (
     async_discover_conversation_agents,
     async_discover_tracked_entities,
+    async_list_person_profiles,
     async_list_selectable_entities,
     format_entity_live_status,
     is_disallowed_cast_entity,
     is_entity_currently_active,
     resolve_effective_cast_members,
     resolve_entity_icon,
+    resolve_user_person_identity,
+    sanitize_person_avatar_image,
 )
 from .notifications import is_quiet_hours_active
 
 SAFE_ID_RE = re.compile(r"[^a-zA-Z0-9_:-]+")
+_SENTENCE_END_RE = re.compile(r'([.!?…]+)(["\'”’)\]]*)(?=\s|$)')
+_ABBREV_PREFIXES: frozenset[str] = frozenset(
+    {
+        "mr",
+        "mrs",
+        "ms",
+        "dr",
+        "prof",
+        "sr",
+        "jr",
+        "st",
+        "vs",
+        "etc",
+        "e.g",
+        "i.e",
+        "a.m",
+        "p.m",
+        "approx",
+        "est",
+        "min",
+        "max",
+        "no",
+    }
+)
+
+
+def smart_truncate_chat_message(
+    raw_text: Any,
+    *,
+    soft_limit: int = GROUP_CHAT_SOFT_MSG_CHARS,
+    hard_limit: int = GROUP_CHAT_MAX_MSG_CHARS,
+) -> str:
+    """Preserve complete sentences up to `hard_limit`, truncating overflow at the last full sentence or word boundary."""
+    cleaned = " ".join(str(raw_text or "").split())
+    if not cleaned or len(cleaned) <= hard_limit:
+        return cleaned
+
+    min_sentence_len = min(60, max(24, soft_limit // 2))
+    window = cleaned[: hard_limit + 1]
+    best_end = 0
+
+    for match in _SENTENCE_END_RE.finditer(window):
+        punct = match.group(1)
+        end_pos = match.end()
+        if end_pos > hard_limit or end_pos < min_sentence_len:
+            continue
+        if punct == ".":
+            prefix = window[: match.start()].rstrip()
+            last_token = re.split(r"[\s(\[{]+", prefix)[-1] if prefix else ""
+            token_clean = last_token.strip("\"'“”‘’").lower()
+            if token_clean in _ABBREV_PREFIXES:
+                continue
+            if len(last_token) == 1 and last_token.isalpha() and last_token.isupper():
+                continue
+        best_end = end_pos
+
+    if best_end >= min_sentence_len:
+        return window[:best_end].strip()
+
+    budget = max(16, hard_limit - 1)
+    prefix_slice = cleaned[:budget]
+    for sep in ("; ", " — ", ", "):
+        sep_idx = prefix_slice.rfind(sep)
+        if sep_idx >= min(100, budget // 2):
+            return prefix_slice[:sep_idx].rstrip(" ,;:-") + "…"
+
+    space_idx = prefix_slice.rfind(" ")
+    if space_idx >= min(40, budget // 2):
+        return prefix_slice[:space_idx].rstrip(" ,;:-") + "…"
+
+    return prefix_slice.rstrip(" ,;:-") + "…"
+
+
+def sanitize_trigger_events(raw_events: Any) -> list[dict[str, Any]]:
+    """Normalize bounded structured `trigger_events` records for the Trigger Event Details modal."""
+    if not isinstance(raw_events, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for raw in raw_events[:MAX_TRIGGER_EVENTS_STORED]:
+        if not isinstance(raw, dict):
+            continue
+        entity_id = str(raw.get("entity_id") or "").strip()[:120]
+        summary = " ".join(str(raw.get("summary") or "").split())[:200]
+        alias = str(raw.get("alias") or "").strip()[:80]
+        if not (entity_id or summary or alias):
+            continue
+        watts_val = raw.get("watts")
+        watts_clean = (
+            int(round(float(watts_val)))
+            if isinstance(watts_val, (int, float)) and not isinstance(watts_val, bool)
+            else None
+        )
+        burst_val = raw.get("burst_count")
+        burst_clean = (
+            max(1, int(burst_val))
+            if isinstance(burst_val, (int, float)) and not isinstance(burst_val, bool)
+            else 1
+        )
+        from_raw = raw.get("from_state")
+        to_raw = raw.get("to_state")
+        out.append(
+            {
+                "entity_id": entity_id,
+                "alias": alias,
+                "domain": str(raw.get("domain") or "").strip()[:32],
+                "device_class": str(raw.get("device_class") or "").strip()[:32],
+                "from_state": (
+                    str(from_raw).strip()[:64] if from_raw is not None else ""
+                ),
+                "to_state": str(to_raw).strip()[:64] if to_raw is not None else "",
+                "event_kind": str(raw.get("event_kind") or "").strip()[:32],
+                "watts": watts_clean,
+                "setpoint": str(raw.get("setpoint") or "").strip()[:24],
+                "burst_count": burst_clean,
+                "summary": summary,
+                "ts": str(raw.get("ts") or "").strip()[:40],
+            }
+        )
+    return out
 
 
 def _now_ms() -> int:
@@ -440,31 +569,40 @@ class HomeChronicleStoreManager:
         sender_role: str = "",
         sender_entity: str | None = None,
         avatar: str = HOUSE_AVATAR_ICON,
+        avatar_image: str = "",
         accent_color: str = "",
         thread_id: str | None = None,
         trigger_context: str = "",
+        trigger_events: list[dict[str, Any]] | None = None,
+        banter_source: str = "",
         is_roast: bool = False,
         ts_iso: str | None = None,
     ) -> dict[str, Any] | None:
         """Append a message to the `group_chat` ring buffer."""
-        cleaned_msg = str(message or "").strip()
+        cleaned_msg = smart_truncate_chat_message(message)
         if not cleaned_msg:
             return None
-        if len(cleaned_msg) > GROUP_CHAT_MAX_MSG_CHARS:
-            cleaned_msg = cleaned_msg[: GROUP_CHAT_MAX_MSG_CHARS - 1].rstrip() + "…"
 
+        normalized_type = (
+            sender_type
+            if sender_type in {"entity", "chronicle", "person"}
+            else "chronicle"
+        )
         entry = {
             "id": f"msg_{uuid.uuid4().hex[:10]}",
             "thread_id": str(thread_id or f"thr_{uuid.uuid4().hex[:8]}"),
             "ts": ts_iso or dt_util.now().isoformat(),
-            "sender_type": "entity" if sender_type == "entity" else "chronicle",
+            "sender_type": normalized_type,
             "sender_entity": sender_entity,
             "sender_name": str(sender_name or DEFAULT_HOUSE_NAME)[:60],
             "sender_role": str(sender_role or "")[:40],
             "avatar": str(avatar or "mdi:message-text-outline")[:60],
+            "avatar_image": sanitize_person_avatar_image(avatar_image),
             "accent_color": str(accent_color or "")[:24],
             "message": cleaned_msg,
-            "trigger_context": str(trigger_context or "")[:120],
+            "trigger_context": str(trigger_context or "")[:MAX_TRIGGER_CONTEXT_CHARS],
+            "trigger_events": sanitize_trigger_events(trigger_events),
+            "banter_source": str(banter_source or "").strip()[:24],
             "is_roast": bool(is_roast),
             "dismissed": False,
         }
@@ -565,22 +703,55 @@ class HomeChronicleStoreManager:
         return len(snapshot)
 
     def get_recent_chat_context(self, limit: int = 8) -> list[dict[str, str]]:
-        """Return the most recent non-dismissed messages for LLM conversation continuity."""
+        """Return the most recent non-dismissed messages for LLM conversation continuity (anonymizing `ghost` residents)."""
+        raw_privacy = (
+            self._runtime_config.get(CONF_PERSON_PRIVACY)
+            if isinstance(self._runtime_config.get(CONF_PERSON_PRIVACY), dict)
+            else {}
+        )
+        ghost_ids: set[str] = {
+            str(pid).strip().lower()
+            for pid, tier in raw_privacy.items()
+            if tier == PRIVACY_GHOST and str(pid).strip()
+        }
+        ghost_names: set[str] = set()
+        for gid in ghost_ids:
+            st = self.hass.states.get(gid)
+            if st is not None:
+                fn = str(st.attributes.get("friendly_name") or "").strip().lower()
+                if fn:
+                    ghost_names.add(fn)
+            if "." in gid:
+                obj_name = gid.split(".", 1)[-1].replace("_", " ").strip().lower()
+                if obj_name:
+                    ghost_names.add(obj_name)
+
         msgs = [
             m
             for m in self._data.get("group_chat", [])
             if isinstance(m, dict) and not m.get("dismissed", False) and m.get("message")
         ]
         recent = msgs[-max(1, int(limit)) :]
-        return [
-            {
-                "sender_type": str(m.get("sender_type") or "entity"),
-                "sender_entity": str(m.get("sender_entity") or ""),
-                "sender_name": str(m.get("sender_name") or DEFAULT_HOUSE_NAME),
-                "message": str(m.get("message") or ""),
-            }
-            for m in recent
-        ]
+        context_out: list[dict[str, str]] = []
+        for m in recent:
+            s_type = str(m.get("sender_type") or "entity")
+            s_ent = str(m.get("sender_entity") or "")
+            s_name = str(m.get("sender_name") or DEFAULT_HOUSE_NAME)
+            if s_type == "person" and (
+                (s_ent and s_ent.strip().lower() in ghost_ids)
+                or (s_name and s_name.strip().lower() in ghost_names)
+            ):
+                s_ent = ""
+                s_name = "Household Member"
+            context_out.append(
+                {
+                    "sender_type": s_type,
+                    "sender_entity": s_ent,
+                    "sender_name": s_name,
+                    "message": str(m.get("message") or ""),
+                }
+            )
+        return context_out
 
     def _enrich_cast_members_live(
         self, cast_list: list[dict[str, str]]
@@ -620,12 +791,40 @@ class HomeChronicleStoreManager:
         user_id: str | None = None,
         *,
         is_admin: bool = False,
+        caller_user: User | None = None,
         include_roasts: bool = True,
         quiet_hours_active: bool | None = None,
     ) -> dict[str, Any]:
         """Return a complete UI-ready snapshot of HomeChronicle Group Chat state."""
-        del user_id
         cfg = self._runtime_config
+        caller_identity = resolve_user_person_identity(
+            self.hass, caller_user, fallback_user_id=user_id
+        )
+        raw_person_privacy = (
+            cfg.get(CONF_PERSON_PRIVACY)
+            if isinstance(cfg.get(CONF_PERSON_PRIVACY), dict)
+            else None
+        )
+        all_persons = async_list_person_profiles(
+            self.hass,
+            raw_person_privacy,
+            caller_person_id=caller_identity["person_entity_id"],
+        )
+        person_privacy_entries = (
+            [copy.deepcopy(p) for p in all_persons]
+            if is_admin
+            else [copy.deepcopy(p) for p in all_persons if p.get("is_self")]
+        )
+        household_persons = (
+            [
+                copy.deepcopy(p)
+                for p in all_persons
+                if p.get("tier") != PRIVACY_GHOST
+            ]
+            if is_admin
+            else []
+        )
+
         now_dt = dt_util.now()
         resolved_quiet = (
             quiet_hours_active
@@ -788,6 +987,8 @@ class HomeChronicleStoreManager:
             "revision": self._data["revision"],
             "global_settings": copy.deepcopy(self._data["global_settings"]),
             "card_settings": copy.deepcopy(self._data.get("card_settings", {})),
+            "caller_person": copy.deepcopy(caller_identity),
+            "person_privacy_entries": person_privacy_entries,
             "house": {
                 "name": house_name,
                 "operating_mode": str(
@@ -834,11 +1035,15 @@ class HomeChronicleStoreManager:
                 "batch_window_sec": int(
                     cfg.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
                 ),
+                "llm_timeout_sec": int(
+                    cfg.get(CONF_LLM_TIMEOUT_SEC) or DEFAULT_LLM_TIMEOUT_SEC
+                ),
                 "recommended_entity_ids": list(auto_discovered_map.keys()),
                 "selectable_entities": copy.deepcopy(selectable_list),
                 "tracked_entities": dict(tracked_map),
                 "custom_cast_members": custom_cast_filtered,
                 "cast_members": enriched_cast,
+                "household_persons": household_persons,
                 "setup_banner_dismissed": bool(
                     self._data["global_settings"].get("setup_banner_dismissed", False)
                 ),
@@ -903,13 +1108,20 @@ class HomeChronicleStoreManager:
                     async with self._lock:
                         if op_key and op_key in self._processed_ops:
                             return (
-                                self.get_state_for_user(user_id, is_admin=is_admin),
+                                self.get_state_for_user(
+                                    user_id, is_admin=is_admin, caller_user=user
+                                ),
                                 {"deduplicated": True, "op_id": op_key},
                             )
                         admin_control_only = bool(
                             self._data["global_settings"].get("admin_control_only")
                         )
-                        if enforce_acl and admin_control_only and not is_admin:
+                        if (
+                            enforce_acl
+                            and admin_control_only
+                            and not is_admin
+                            and action != "update_person_privacy"
+                        ):
                             raise Unauthorized
 
                     meta = await self._action_handlers[action](
@@ -923,9 +1135,9 @@ class HomeChronicleStoreManager:
                                 self._data["processed_ops"] = list(self._processed_ops)
                                 self.schedule_debounced_save()
 
-                    return self.get_state_for_user(user_id, is_admin=is_admin), (
-                        meta if isinstance(meta, dict) else {}
-                    )
+                    return self.get_state_for_user(
+                        user_id, is_admin=is_admin, caller_user=user
+                    ), (meta if isinstance(meta, dict) else {})
             finally:
                 if op_key:
                     rem = self._inflight_op_waiters.get(op_key, 1) - 1
@@ -938,7 +1150,9 @@ class HomeChronicleStoreManager:
         async with self._mutate_lock:
             if op_id and op_id in self._processed_ops:
                 return (
-                    self.get_state_for_user(user_id, is_admin=is_admin),
+                    self.get_state_for_user(
+                        user_id, is_admin=is_admin, caller_user=user
+                    ),
                     {"deduplicated": True, "op_id": op_id},
                 )
 
@@ -948,7 +1162,9 @@ class HomeChronicleStoreManager:
             async with self._lock:
                 if op_id and op_id in self._processed_ops:
                     return (
-                        self.get_state_for_user(user_id, is_admin=is_admin),
+                        self.get_state_for_user(
+                            user_id, is_admin=is_admin, caller_user=user
+                        ),
                         {"deduplicated": True, "op_id": op_id},
                     )
 
@@ -1167,7 +1383,9 @@ class HomeChronicleStoreManager:
                 else:
                     self.schedule_debounced_save()
 
-                snapshot = self.get_state_for_user(user_id, is_admin=is_admin)
+                snapshot = self.get_state_for_user(
+                    user_id, is_admin=is_admin, caller_user=user
+                )
 
         self.notify_subscribers()
         return snapshot, {"revision": snapshot["revision"], **meta_extra}

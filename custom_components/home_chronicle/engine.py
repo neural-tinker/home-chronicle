@@ -32,6 +32,7 @@ from .const import (
     CONF_HOUSE_NAME,
     CONF_NARRATOR_PERSONA,
     CONF_OPERATING_MODE,
+    CONF_PERSON_PRIVACY,
     CONF_TRACKED_ENTITIES,
     DEFAULT_AUTO_CAST_APPLIANCES,
     DEFAULT_CHRONICLE_CHIME_IN,
@@ -42,24 +43,30 @@ from .const import (
     EVENT_TYPE_HOUSE_REMARK,
     FLAP_DEBOUNCE_SEC,
     HOUSE_AVATAR_ICON,
+    HUMAN_DEFAULT_AVATAR_ICON,
+    HUMAN_SENDER_ROLE,
     LOCAL_QUIP_COOLDOWN_SEC,
     MAX_PROMPT_TOPIC_CHARS,
+    MAX_TRIGGER_CONTEXT_CHARS,
     MODE_FULL,
     PERSONA_LABELS,
     PERSONA_OFF,
     POWER_ACTIVE_MIN_W,
     POWER_HIGH_LOAD_MIN_W,
     POWER_STANDBY_MAX_W,
+    PRIVACY_GHOST,
     REPEAT_BURST_THRESHOLD,
     REPEAT_BURST_WINDOW_SEC,
 )
 from .discovery import (
+    async_discover_persons,
     build_auto_cast_member,
     format_entity_live_status,
     infer_effective_device_class,
     is_disallowed_cast_entity,
     is_entity_currently_active,
     resolve_effective_cast_members,
+    resolve_user_person_identity,
 )
 from .llm import HomeChronicleLlmGovernor
 from .notifications import NotificationGatekeeper
@@ -892,6 +899,39 @@ class HomeChronicleEngine:
                         ),
                     }
 
+                if chime_in:
+                    person_privacy = (
+                        dict(self._config.get(CONF_PERSON_PRIVACY))
+                        if isinstance(self._config.get(CONF_PERSON_PRIVACY), dict)
+                        else {}
+                    )
+                    rival_token_set = set(rival_tokens)
+                    for p_ent_id, p_friendly in async_discover_persons(self.hass):
+                        if person_privacy.get(p_ent_id) == PRIVACY_GHOST:
+                            continue
+                        clean_human = str(p_friendly or "").strip()
+                        if not clean_human:
+                            continue
+                        obj_id = p_ent_id.split(".", 1)[-1].lower()
+                        if rival_token_set & {
+                            p_ent_id.lower(),
+                            obj_id,
+                            clean_human.lower(),
+                        }:
+                            return {
+                                "sender_type": "chronicle",
+                                "sender_entity": None,
+                                "sender_name": house_name,
+                                "sender_role": persona_label,
+                                "avatar": HOUSE_AVATAR_ICON,
+                                "accent_color": "",
+                                "message": (
+                                    f"My walls have watched {lead_member.get('name')} keep "
+                                    f"friendly score with {clean_human} all week — consider "
+                                    "that another point on the board."
+                                ),
+                            }
+
         # First-person House Narrator moderator chime-in on bursts, late nights, or cycle milestones
         if chime_in and (
             burst >= REPEAT_BURST_THRESHOLD
@@ -982,7 +1022,14 @@ class HomeChronicleEngine:
             self._config.get(CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN)
         )
         thread_id = f"thr_{uuid.uuid4().hex[:8]}"
-        trigger_summary = str(lead_ev.get("summary") or lead_alias)[:110]
+        joined_summaries = ", ".join(
+            str(ev.get("summary") or ev.get("alias") or ev.get("entity_id") or "")
+            for ev in batch
+            if ev.get("entity_id") or ev.get("summary")
+        )
+        trigger_summary = (
+            joined_summaries or str(lead_ev.get("summary") or lead_alias)
+        )[:MAX_TRIGGER_CONTEXT_CHARS]
         ts_iso = dt_now.isoformat()
 
         lead_text = self._compose_primary_local_line(member, lead_ev, house_name, dt_now)
@@ -999,6 +1046,8 @@ class HomeChronicleEngine:
             thread_id=thread_id,
             message=lead_text,
             trigger_context=trigger_summary,
+            trigger_events=batch,
+            banter_source="lite",
             is_roast=False,
             ts_iso=ts_iso,
         )
@@ -1025,6 +1074,8 @@ class HomeChronicleEngine:
                 thread_id=thread_id,
                 message=reply["message"],
                 trigger_context=trigger_summary,
+                trigger_events=batch,
+                banter_source="lite",
                 is_roast=False,
                 ts_iso=ts_iso,
             )
@@ -1335,6 +1386,7 @@ class HomeChronicleEngine:
         self,
         *,
         topic: str = "",
+        caller_user: Any = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Nudge an immediate group-chat roll call or prompt exchange using Assist/LLM or multi-turn local banter."""
@@ -1344,14 +1396,81 @@ class HomeChronicleEngine:
             return {"posted_count": 0, "mode": "muted"}
 
         clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
+        thread_id = f"thr_{uuid.uuid4().hex[:8]}"
+        ts_iso = cur_dt.isoformat()
+        trigger = (
+            f"Prompt: {clean_topic}"[:MAX_TRIGGER_CONTEXT_CHARS]
+            if clean_topic
+            else "Household roll call"
+        )
+        banter_source = "prompt" if clean_topic else "roll_call"
+        synthetic_events = [
+            {
+                "event_kind": "user_prompt" if clean_topic else "roll_call",
+                "summary": (
+                    f"Household prompt asked to the group chat: {clean_topic}"
+                    if clean_topic
+                    else "Household roll call — appliances sound off on what is happening right now"
+                ),
+                "ts": ts_iso,
+            }
+        ]
+
+        caller_info = resolve_user_person_identity(self.hass, caller_user)
+        person_privacy = (
+            dict(self._config.get(CONF_PERSON_PRIVACY))
+            if isinstance(self._config.get(CONF_PERSON_PRIVACY), dict)
+            else {}
+        )
+        caller_person_id = caller_info.get("person_entity_id")
+        caller_is_ghost = bool(
+            caller_person_id and person_privacy.get(caller_person_id) == PRIVACY_GHOST
+        )
+        llm_caller_name = "" if caller_is_ghost else str(caller_info.get("name") or "")
+
+        opening_person_msg: dict[str, Any] | None = None
+        if clean_topic and caller_info.get("has_user"):
+            opening_person_msg = self.store.append_chat_message(
+                sender_type="person",
+                sender_entity=None if caller_is_ghost else caller_person_id,
+                sender_name=(
+                    "Household Member"
+                    if caller_is_ghost
+                    else str(caller_info.get("name") or "Household Member")
+                ),
+                sender_role=HUMAN_SENDER_ROLE,
+                avatar=(
+                    HUMAN_DEFAULT_AVATAR_ICON
+                    if caller_is_ghost
+                    else str(caller_info.get("avatar") or HUMAN_DEFAULT_AVATAR_ICON)
+                ),
+                avatar_image=(
+                    ""
+                    if caller_is_ghost
+                    else str(caller_info.get("avatar_image") or "")
+                ),
+                accent_color="",
+                thread_id=thread_id,
+                message=clean_topic,
+                trigger_context=trigger,
+                trigger_events=synthetic_events,
+                banter_source=banter_source,
+                is_roast=False,
+                ts_iso=ts_iso,
+            )
+
         if self.llm.is_full_mode_enabled() and self.llm.can_spend_budget(now=cur_dt):
             llm_msgs = await self.llm.async_prompt_roll_call(
-                topic=clean_topic, now=cur_dt
+                topic=clean_topic,
+                thread_id=thread_id,
+                caller_name=llm_caller_name,
+                now=cur_dt,
             )
             if llm_msgs:
+                total_posted = len(llm_msgs) + (1 if opening_person_msg else 0)
                 await self.store.async_save_now()
                 return {
-                    "posted_count": len(llm_msgs),
+                    "posted_count": total_posted,
                     "mode": "full",
                     "thread_id": llm_msgs[0]["thread_id"],
                 }
@@ -1363,12 +1482,7 @@ class HomeChronicleEngine:
         chime_in = bool(
             self._config.get(CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN)
         )
-        thread_id = f"thr_{uuid.uuid4().hex[:8]}"
-        trigger = (
-            f"Prompt: {clean_topic}"[:120] if clean_topic else "Household roll call"
-        )
-        ts_iso = cur_dt.isoformat()
-        posted: list[dict[str, Any]] = []
+        reply_msgs: list[dict[str, Any]] = []
 
         if cast_list:
             rev = int(self.store.data.get("revision") or 0)
@@ -1406,11 +1520,13 @@ class HomeChronicleEngine:
                 thread_id=thread_id,
                 message=first_line,
                 trigger_context=trigger,
+                trigger_events=synthetic_events,
+                banter_source=banter_source,
                 is_roast=False,
                 ts_iso=ts_iso,
             )
             if m1 is not None:
-                posted.append(m1)
+                reply_msgs.append(m1)
 
             if len(speakers) >= 2:
                 second = speakers[1]
@@ -1436,13 +1552,15 @@ class HomeChronicleEngine:
                     thread_id=thread_id,
                     message=second_line,
                     trigger_context=trigger,
+                    trigger_events=synthetic_events,
+                    banter_source=banter_source,
                     is_roast=False,
                     ts_iso=ts_iso,
                 )
                 if m2 is not None:
-                    posted.append(m2)
+                    reply_msgs.append(m2)
 
-        if chime_in or not posted:
+        if chime_in or not reply_msgs:
             active_total = sum(
                 1
                 for c in cast_list
@@ -1481,28 +1599,31 @@ class HomeChronicleEngine:
                 thread_id=thread_id,
                 message=house_line,
                 trigger_context=trigger,
+                trigger_events=synthetic_events,
+                banter_source=banter_source,
                 is_roast=False,
                 ts_iso=ts_iso,
             )
             if mh is not None:
-                posted.append(mh)
+                reply_msgs.append(mh)
 
-        if posted:
+        total_posted = len(reply_msgs) + (1 if opening_person_msg else 0)
+        if reply_msgs:
             self._emit_lore_event(
                 EVENT_TYPE_HOUSE_REMARK,
                 {
                     "thread_id": thread_id,
-                    "message_count": len(posted),
-                    "lead_sender": posted[0]["sender_name"],
-                    "lead_message": posted[0]["message"],
+                    "message_count": total_posted,
+                    "lead_sender": reply_msgs[0]["sender_name"],
+                    "lead_message": reply_msgs[0]["message"],
                     "trigger_context": trigger,
                 },
             )
-            self._maybe_dispatch_banter_notification(posted, now=cur_dt)
+            self._maybe_dispatch_banter_notification(reply_msgs, now=cur_dt)
         await self.store.async_save_now()
         self.store.notify_subscribers()
         return {
-            "posted_count": len(posted),
+            "posted_count": total_posted,
             "mode": "lite",
             "thread_id": thread_id,
         }

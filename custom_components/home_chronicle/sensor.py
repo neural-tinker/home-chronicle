@@ -14,13 +14,21 @@ from homeassistant.util import dt as dt_util
 from .config_flow import merge_entry_config
 from .const import (
     CARD_TITLE,
+    CONF_BATCH_WINDOW_SEC,
     CONF_DAILY_LLM_CAP,
+    CONF_GLOBAL_BANTER_COOLDOWN_MIN,
+    CONF_LLM_TIMEOUT_SEC,
     CONF_OPERATING_MODE,
+    CONF_PER_ENTITY_COOLDOWN_MIN,
     CONF_QUIET_HOURS_END,
     CONF_QUIET_HOURS_START,
     CONF_TRACKED_ENTITIES,
+    DEFAULT_BATCH_WINDOW_SEC,
     DEFAULT_DAILY_LLM_CAP,
+    DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN,
+    DEFAULT_LLM_TIMEOUT_SEC,
     DEFAULT_OPERATING_MODE,
+    DEFAULT_PER_ENTITY_COOLDOWN_MIN,
     DEFAULT_QUIET_HOURS_END,
     DEFAULT_QUIET_HOURS_START,
     DOMAIN,
@@ -91,8 +99,16 @@ class HomeChronicleLlmBudgetSensor(SensorEntity):
     def _handle_store_update(self) -> None:
         self.async_write_ha_state()
 
-    def _budget_snapshot(self) -> tuple[int, int, int, bool, str, int]:
-        cfg = merge_entry_config(self._entry)
+    def _active_config(self) -> dict[str, Any]:
+        entry = self._entry
+        if getattr(self, "hass", None) is not None and getattr(entry, "entry_id", None):
+            live = self.hass.config_entries.async_get_entry(entry.entry_id)
+            if live is not None:
+                entry = live
+        return merge_entry_config(entry)
+
+    def _budget_snapshot(self) -> tuple[int, int, int, bool, str, int, dict[str, Any]]:
+        cfg = self._active_config()
         mode = str(cfg.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
         daily_cap = int(cfg.get(CONF_DAILY_LLM_CAP) or DEFAULT_DAILY_LLM_CAP)
         today_str = dt_util.now().date().isoformat()
@@ -109,22 +125,37 @@ class HomeChronicleLlmBudgetSensor(SensorEntity):
         )
         tracked = cfg.get(CONF_TRACKED_ENTITIES)
         cast_count = len(tracked) if isinstance(tracked, dict) else 0
-        return remaining, daily_cap, used, quiet_active, mode, cast_count
+        return remaining, daily_cap, used, quiet_active, mode, cast_count, cfg
 
     @property
     def native_value(self) -> int:
         """Return remaining LLM calls today (`0` in Lite Mode)."""
-        remaining, _, _, _, _, _ = self._budget_snapshot()
+        remaining, _, _, _, _, _, _ = self._budget_snapshot()
         return remaining
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return quota breakdown, cast size, and Quiet Hours flag."""
-        _, daily_cap, used, quiet_active, mode, cast_count = self._budget_snapshot()
+        """Return quota breakdown, configured pacing/cooldowns, cast size, and Quiet Hours flag."""
+        _, daily_cap, used, quiet_active, mode, cast_count, cfg = self._budget_snapshot()
         return {
             "operating_mode": mode,
             "daily_cap": daily_cap if mode == MODE_FULL else 0,
+            "configured_daily_cap": daily_cap,
             "calls_used": used,
             "cast_count": cast_count,
             "quiet_hours_active": quiet_active,
+            "global_banter_cooldown_min": int(
+                cfg.get(CONF_GLOBAL_BANTER_COOLDOWN_MIN)
+                or DEFAULT_GLOBAL_BANTER_COOLDOWN_MIN
+            ),
+            "per_entity_cooldown_min": int(
+                cfg.get(CONF_PER_ENTITY_COOLDOWN_MIN)
+                or DEFAULT_PER_ENTITY_COOLDOWN_MIN
+            ),
+            "batch_window_sec": int(
+                cfg.get(CONF_BATCH_WINDOW_SEC) or DEFAULT_BATCH_WINDOW_SEC
+            ),
+            "llm_timeout_sec": int(
+                cfg.get(CONF_LLM_TIMEOUT_SEC) or DEFAULT_LLM_TIMEOUT_SEC
+            ),
         }

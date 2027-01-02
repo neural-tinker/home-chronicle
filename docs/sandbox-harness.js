@@ -2791,6 +2791,11 @@ class HomeChronicleMockBackend {
         global_banter_cooldown_min: 15,
         per_entity_cooldown_min: 30,
         batch_window_sec: 45,
+        llm_timeout_sec: 15,
+        person_privacy: {
+          "person.alex": "dashboard_only",
+          "person.sam": "roast_me",
+        },
         tracked_entities: Object.fromEntries(castMembers.map((m) => [m.entity_id, m.name])),
         custom_cast_members: [],
         recommended_entity_ids: trackedIds.slice(),
@@ -2823,6 +2828,8 @@ class HomeChronicleMockBackend {
           message:
             "My group chat is open. Ten appliances are online under my roof, and every single one has opinions.",
           trigger_context: "House online",
+          trigger_events: [],
+          banter_source: "lite",
           ts: "Today",
           is_roast: false,
           dismissed: false,
@@ -2838,6 +2845,23 @@ class HomeChronicleMockBackend {
           accent_color: "#5e35b1",
           message: "Swung wide open! Letting a crisp breeze roll right across the living room.",
           trigger_context: "Patio Door → open",
+          trigger_events: [
+            {
+              entity_id: "binary_sensor.patio_door",
+              alias: "Patio Door",
+              domain: "binary_sensor",
+              device_class: "door",
+              from_state: "off",
+              to_state: "on",
+              event_kind: "state_change",
+              watts: null,
+              setpoint: "",
+              burst_count: 1,
+              summary: "Patio Door → open from closed",
+              ts: "Today",
+            },
+          ],
+          banter_source: "lite",
           ts: "Today",
           is_roast: false,
           dismissed: false,
@@ -2854,6 +2878,23 @@ class HomeChronicleMockBackend {
           message:
             "Seriously?! I just got this room to 71° — close that door before my ductwork stages a walkout!",
           trigger_context: "Patio Door → open",
+          trigger_events: [
+            {
+              entity_id: "binary_sensor.patio_door",
+              alias: "Patio Door",
+              domain: "binary_sensor",
+              device_class: "door",
+              from_state: "off",
+              to_state: "on",
+              event_kind: "state_change",
+              watts: null,
+              setpoint: "",
+              burst_count: 1,
+              summary: "Patio Door → open from closed",
+              ts: "Today",
+            },
+          ],
+          banter_source: "lite",
           ts: "Today",
           is_roast: false,
           dismissed: false,
@@ -2869,6 +2910,23 @@ class HomeChronicleMockBackend {
           accent_color: "",
           message: "My insulation is doing its best, folks, but I cannot heat the entire backyard.",
           trigger_context: "Patio Door → open",
+          trigger_events: [
+            {
+              entity_id: "binary_sensor.patio_door",
+              alias: "Patio Door",
+              domain: "binary_sensor",
+              device_class: "door",
+              from_state: "off",
+              to_state: "on",
+              event_kind: "state_change",
+              watts: null,
+              setpoint: "",
+              burst_count: 1,
+              summary: "Patio Door → open from closed",
+              ts: "Today",
+            },
+          ],
+          banter_source: "lite",
           ts: "Today",
           is_roast: false,
           dismissed: false,
@@ -2934,7 +2992,7 @@ class HomeChronicleMockBackend {
     this._notify();
   }
 
-  getStateForUser(_user, includeRoasts = true) {
+  getStateForUser(user, includeRoasts = true) {
     const snap = deepClone(this.state);
     const allChat = Array.isArray(snap.group_chat) ? snap.group_chat : [];
     snap.group_chat = allChat.filter(
@@ -2946,15 +3004,69 @@ class HomeChronicleMockBackend {
     snap.dismissed_count = snap.dismissed_chat.length;
     snap.can_undo_clear =
       Array.isArray(this._lastClearedChat) && this._lastClearedChat.length > 0;
+    const isAdmin = Boolean(user?.is_admin);
+    const uid = String(user?.id || "");
+    const privacyMap =
+      snap.setup && snap.setup.person_privacy && typeof snap.setup.person_privacy === "object"
+        ? snap.setup.person_privacy
+        : {};
+    const people = [
+      { entity_id: "person.alex", name: "Alex", user_id: USERS.admin.id, avatar: "mdi:account" },
+      { entity_id: "person.sam", name: "Sam", user_id: USERS.member.id, avatar: "mdi:account" },
+    ];
+    let callerPerson = null;
+    const entries = [];
+    const householdPersons = [];
+    for (const p of people) {
+      const isSelf = Boolean(uid && p.user_id === uid);
+      const tier = privacyMap[p.entity_id] || "dashboard_only";
+      if (isSelf) {
+        callerPerson = {
+          person_entity_id: p.entity_id,
+          entity_id: p.entity_id,
+          name: p.name,
+          user_id: p.user_id,
+        };
+      }
+      if (isAdmin && tier !== "ghost") {
+        householdPersons.push({
+          entity_id: p.entity_id,
+          name: p.name,
+          tier,
+          avatar: p.avatar,
+          entity_picture: "",
+          avatar_image: "",
+        });
+      }
+      if (isAdmin || isSelf) {
+        entries.push({
+          entity_id: p.entity_id,
+          name: p.name,
+          tier,
+          avatar: p.avatar,
+          entity_picture: "",
+          avatar_image: "",
+          user_id: p.user_id,
+          is_self: isSelf,
+        });
+      }
+    }
+    snap.person_privacy_entries = entries;
+    snap.caller_person = callerPerson;
+    if (snap.setup) {
+      snap.setup.household_persons = isAdmin ? householdPersons : [];
+    }
     return snap;
   }
 
-  _appendThread(triggerContext, messages) {
+  _appendThread(triggerContext, messages, triggerEvents = []) {
     this._threadSeq += 1;
     const threadId = `thread_sim_${this._threadSeq}`;
     const ts = this._timeLabel();
     const personaLabel =
       HC_PERSONA_LABELS[this.state.house.narrator_persona] || "Observant Home";
+    const banterSource = this.state.house.operating_mode === "full" ? "full" : "lite";
+    const eventsCopy = Array.isArray(triggerEvents) ? deepClone(triggerEvents) : [];
     for (const tpl of messages) {
       this._msgSeq += 1;
       this.state.group_chat.push({
@@ -2968,6 +3080,8 @@ class HomeChronicleMockBackend {
         accent_color: tpl.accent_color || "",
         message: tpl.message,
         trigger_context: triggerContext,
+        trigger_events: eventsCopy,
+        banter_source: tpl.banter_source || banterSource,
         ts,
         is_roast: Boolean(tpl.is_roast),
         dismissed: false,
@@ -3149,8 +3263,29 @@ class HomeChronicleMockBackend {
         );
       }
       const topic = String(payload.topic || "").trim();
+      const callerName =
+        String(user?.name || "Resident")
+          .replace(/\s*\([^)]*\)\s*$/, "")
+          .trim() || "Resident";
+      const callerEntity =
+        user?.id === USERS.admin.id
+          ? "person.alex"
+          : user?.id === USERS.member.id
+            ? "person.sam"
+            : null;
       const messages = topic
         ? [
+            {
+              sender_type: "person",
+              sender_entity: callerEntity,
+              sender_name: callerName,
+              sender_role: "Human",
+              avatar: "mdi:account",
+              accent_color: "",
+              message: topic,
+              is_roast: false,
+              banter_source: "prompt",
+            },
             {
               sender_type: "chronicle",
               sender_entity: null,
@@ -3158,7 +3293,7 @@ class HomeChronicleMockBackend {
               sender_role: this.state.house.narrator_label || "Observant Home",
               avatar: "mdi:home-heart",
               accent_color: "",
-              message: `Someone just asked the group chat: "${topic}" — alright everyone, plead your case before I check my breakers.`,
+              message: `${callerName} just asked the group chat: "${topic}" — alright everyone, plead your case before I check my breakers.`,
               is_roast: false,
             },
             {
@@ -3183,7 +3318,27 @@ class HomeChronicleMockBackend {
             },
           ]
         : tpl.messages;
-      const threadId = this._appendThread(topic ? `Prompt · ${topic}` : tpl.trigger, messages);
+      const promptEvents = [
+        {
+          entity_id: callerEntity || "home_chronicle",
+          alias: topic ? callerName : "Household Roll Call",
+          domain: callerEntity ? "person" : "home_chronicle",
+          device_class: "",
+          from_state: "",
+          to_state: topic ? "prompt" : "roll_call",
+          event_kind: topic ? "user_prompt" : "roll_call",
+          watts: null,
+          setpoint: "",
+          burst_count: 1,
+          summary: topic ? `${callerName} prompted: "${topic}"` : tpl.trigger,
+          ts: this._timeLabel(),
+        },
+      ];
+      const threadId = this._appendThread(
+        topic ? `Prompt · ${topic}` : tpl.trigger,
+        messages,
+        promptEvents
+      );
       extraMeta = {
         posted_count: messages.length,
         mode,
@@ -3195,6 +3350,26 @@ class HomeChronicleMockBackend {
           ? `Posted ${messages.length} topic replies for "${topic}" (${mode})`
           : `Posted ${messages.length} banter messages (${mode})`
       );
+    } else if (action === "update_person_privacy") {
+      const entId = String(payload.entity_id || "").trim();
+      const tier = String(payload.tier || "").trim();
+      const allowedTiers = new Set(["dashboard_only", "roast_me", "ghost"]);
+      if (!entId.startsWith("person.") || !allowedTiers.has(tier)) {
+        throw new Error("Invalid person entity or privacy tier.");
+      }
+      const ownerByEntity = {
+        "person.alex": USERS.admin.id,
+        "person.sam": USERS.member.id,
+      };
+      if (!isAdmin && ownerByEntity[entId] !== user?.id) {
+        throw new Error("Unauthorized: You can only update your own Banter & Roast Privacy.");
+      }
+      if (!this.state.setup.person_privacy || typeof this.state.setup.person_privacy !== "object") {
+        this.state.setup.person_privacy = {};
+      }
+      this.state.setup.person_privacy[entId] = tier;
+      extraMeta = { entity_id: entId, tier };
+      this.pushLog("Roast Privacy", `${entId} -> ${tier}`);
     } else if (action === "dismiss_chat_message") {
       const mid = String(payload.message_id || payload.id || "");
       for (const msg of this.state.group_chat) {
@@ -3357,6 +3532,12 @@ class HomeChronicleMockBackend {
       }
       if ("batch_window_sec" in payload) {
         this.state.setup.batch_window_sec = Number(payload.batch_window_sec) || 45;
+      }
+      if ("llm_timeout_sec" in payload) {
+        this.state.setup.llm_timeout_sec = Math.max(
+          3,
+          Math.min(30, Number(payload.llm_timeout_sec) || 15)
+        );
       }
       this.state.budget.remaining =
         nextMode === "full"

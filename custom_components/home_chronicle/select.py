@@ -76,10 +76,18 @@ class HomeChroniclePersonaSelect(SelectEntity):
     def _on_update(self) -> None:
         self.async_write_ha_state()
 
+    def _active_entry(self) -> ConfigEntry:
+        """Resolve the live `ConfigEntry` from `hass.config_entries` when registered."""
+        if self.hass is not None:
+            live = self.hass.config_entries.async_get_entry(self._entry.entry_id)
+            if live is not None:
+                return live
+        return self._entry
+
     @property
     def options(self) -> list[str]:
         """Return available House Voice IDs for the active operating mode."""
-        cfg = merge_entry_config(self._entry)
+        cfg = merge_entry_config(self._active_entry())
         mode = str(cfg.get(CONF_OPERATING_MODE) or DEFAULT_OPERATING_MODE)
         personas = FULL_PERSONAS if mode == MODE_FULL else LITE_PERSONAS
         return [PERSONA_OFF, *personas]
@@ -87,7 +95,7 @@ class HomeChroniclePersonaSelect(SelectEntity):
     @property
     def current_option(self) -> str:
         """Return currently selected House Voice ID."""
-        cfg = merge_entry_config(self._entry)
+        cfg = merge_entry_config(self._active_entry())
         cur = str(cfg.get(CONF_NARRATOR_PERSONA) or PERSONA_OBSERVANT_HOME)
         allowed = self.options
         return cur if cur in allowed else PERSONA_OBSERVANT_HOME
@@ -108,7 +116,8 @@ class HomeChroniclePersonaSelect(SelectEntity):
 
         if option not in self.options:
             return
-        new_options = dict(self._entry.options)
+        live_entry = self._active_entry()
+        new_options = dict(live_entry.options)
         new_options[CONF_NARRATOR_PERSONA] = option
-        self.hass.config_entries.async_update_entry(self._entry, options=new_options)
+        self.hass.config_entries.async_update_entry(live_entry, options=new_options)
         self.async_write_ha_state()

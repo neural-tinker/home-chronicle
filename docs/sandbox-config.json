@@ -3,8 +3,8 @@
   "domain": "home_chronicle",
   "target_type": "integration",
   "card_title": "HomeChronicle",
-  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.5`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
-  "version": "1.0.5",
+  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.6`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
+  "version": "1.0.6",
   "github_owner": "neural-tinker",
   "repo_name": "home-chronicle",
   "repo_url": "https://github.com/neural-tinker/home-chronicle",
@@ -92,6 +92,22 @@
       "attributes": {
         "friendly_name": "Bedroom Fan",
         "icon": "mdi:fan"
+      }
+    },
+    "person.alex": {
+      "state": "home",
+      "attributes": {
+        "friendly_name": "Alex",
+        "user_id": "sbx_user_admin_01",
+        "icon": "mdi:account"
+      }
+    },
+    "person.sam": {
+      "state": "home",
+      "attributes": {
+        "friendly_name": "Sam",
+        "user_id": "sbx_user_member_02",
+        "icon": "mdi:account"
       }
     }
   },
