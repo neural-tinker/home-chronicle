@@ -3,10 +3,10 @@
 [![HACS Custom](https://img.shields.io/badge/HACS-Pending%20Approval%20(Custom%20Repo)-f59e0b.svg?style=flat-square)](https://www.hacs.xyz/)
 [![Live Sandbox](https://img.shields.io/badge/Live%20Sandbox-GitHub%20Pages-0ea5e9.svg?style=flat-square)](https://neural-tinker.github.io/home-chronicle/)
 [![Zero Helpers](https://img.shields.io/badge/Home%20Assistant-Zero%20Helpers-18BCF2.svg?style=flat-square)](https://www.home-assistant.io/)
-[![Version](https://img.shields.io/badge/version-v1.0.2-10b981.svg?style=flat-square)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.0.4-10b981.svg?style=flat-square)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.2`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.
+Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.4`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.
 
 ![HomeChronicle Preview](https://raw.githubusercontent.com/neural-tinker/home-chronicle/main/dist/home-chronicle-story.gif)
 
@@ -39,7 +39,7 @@ Self-contained **Home Assistant Custom Integration + Single-View Group Chat Love
 
 > [!CAUTION]
 > **Downloading via HACS or copying files into `custom_components/` only places the files on disk—the custom card will NOT appear until you add the integration!**
-> After restarting Home Assistant, go to **Settings → Devices & Services → + Add Integration**, search for **HomeChronicle**, and click **Submit** (or click the button below). Adding the integration starts the backend and automatically registers `/home_chronicle_static/home-chronicle.js?v=1.0.2` in Lovelace Dashboard Resources.
+> After restarting Home Assistant, go to **Settings → Devices & Services → + Add Integration**, search for **HomeChronicle**, and click **Submit** (or click the button below). Adding the integration starts the backend and automatically registers `/home_chronicle_static/home-chronicle.js?v=1.0.4` in Lovelace Dashboard Resources.
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_chronicle)
 
@@ -47,11 +47,12 @@ Self-contained **Home Assistant Custom Integration + Single-View Group Chat Love
 
 ## Operating Modes & Key Capabilities
 
-- **Single-View Household Group Chat Moderated by The House:** One focused chronological chat view where your major appliances banter, complain, and react to real household state changes while **The House** (`house_name`, speaking in first person as `"I"`, `"my walls"`, and `"my breakers"`) chimes in as moderator (`observant_home`, `weary_foundation`, `dignified_manor`, `smart_chassis`, `deadpan_house`, or `custom`).
-- **10–20 Appliance Personalities & Smart Discovery:** Automatically discovers and pre-selects up to **20 major household entities** during setup (`climate`, `vacuum`/`water_heater`, `lock`, `cover`, washer/dryer/dishwasher/fridge/oven/espresso power & cycle sensors, doors/windows, fans, primary TVs/speakers, and whole-home power meters) and assigns every selected device a distinct role, MDI avatar, and personality—customizable anytime in Integration Options or directly inside the card's **Household Cast & AI Setup** modal.
-- **Built-in Local Banter (`lite` — Default, Zero External APIs):** Works immediately out of the box with `0` calls to `conversation.process`. Includes multi-turn cross-appliance rivalry comebacks (Thermostat calling out open doors while actively heating/cooling, Dryer groaning when Washer finishes, Grid Accountant auditing high-wattage surges, and The House chiming in on 3-in-15m repeat bursts or late-night activity).
-- **Assist / Local LLM Group Chat (`full` — Ollama, Home Assistant Assist, OpenAI, Gemini):** Connect any generative Home Assistant Conversation Agent for multi-appliance scenes enriched with **live cast states** and **recent chat memory** (last 8 messages so appliances reply to earlier jokes without repeating themselves). Protected by a single-flight lock, daily call cap (`40`/day default, 100% dedicated to banter), `45s` scene batching window, `15m` global / `30m` per-device cooldowns, power-regime standby jitter filtering (`< 15 W` ignored), and automatic local banter fallback.
-- **Privacy & Anti-Annoyance Guardrails:** Filtered state listener strictly on your selected cast entities, 5-second flap/bounce filter, Quiet Hours (`22:00`–`07:30` default), media playback suppression, master mute switch (`switch.home_chronicle_notifications_enabled`), and 3-tier per-`person.*` privacy (`dashboard_only` default, `roast_me` opt-in, `ghost` quarantine).
+- **Newest-First Household Group Chat Moderated by The House:** One focused reverse-chronological chat view (newest exchanges right at the top for effortless dashboard & Companion App reading) where your major appliances banter, complain, and react to real household state changes while **The House** (`house_name`, speaking in first person as `"I"`, `"my walls"`, and `"my breakers"`) chimes in as moderator (`observant_home`, `weary_foundation`, `dignified_manor`, `smart_chassis`, `deadpan_house`, or `custom`).
+- **Collapsible Status-Colored Cast Grid & Role-Based Admin Controls:** Displays all selected cast entities in a clean, multi-row responsive pill grid (collapsed by default via the header chevron toggle, using semantic green/warning/neutral status colors without status-text clutter) alongside Admin-controlled role policies (`"off"`, `"admins_only"`, `"everyone"`) for the Cast Entities Grid, Clean Sweep (with confirmation dialog + post-clear Undo), hiding individual messages, and viewing/unhiding hidden messages.
+- **10–20 Appliance Personalities, Device-Deduplicated Auto-Suggest & Per-Entity Editor Modal:** Automatically discovers primary household appliances (deduplicating redundant sub-entities per physical device and filtering noisy indicator/remote-start toggles), preserves each entity's actual assigned Home Assistant `mdi:*` icon by default, and assigns every selected device a distinct Archetype Title, Prompt, and household Rivals—customizable anytime via **Manage Cast Personalities & AI** in the card's Settings Gear drawer.
+- **Built-in Local Banter (`lite` — Default, Zero External APIs):** Works immediately out of the box with `0` calls to `conversation.process`. Includes multi-turn cross-appliance rivalry comebacks (Thermostat calling out open doors while actively heating/cooling, Dryer groaning when Washer finishes, Grid Accountant auditing high-wattage surges, custom or auto-populated Rivals trading jabs, and The House chiming in on 3-in-15m repeat bursts or late-night activity).
+- **Assist / Local LLM Group Chat (`full` — Ollama, Home Assistant Assist, OpenAI, Gemini):** Connect any generative Home Assistant Conversation Agent for multi-appliance scenes enriched with **live cast states**, **appliance rivalries**, and **recent chat memory** (last 8 messages so appliances reply to earlier jokes without repeating themselves). Protected by a single-flight lock, daily call cap (`40`/day default, 100% dedicated to banter), `45s` scene batching window, `15m` global / `30m` per-device cooldowns, power-regime standby jitter filtering (`< 15 W` ignored), and automatic local banter fallback.
+- **Privacy & Anti-Annoyance Guardrails:** Filtered state listener strictly on your selected cast entities, 5-second flap/bounce filter, Quiet Hours (`22:00`–`07:30` default), media playback suppression, master mute switch (`switch.home_chronicle_notifications_enabled`), hydration-gated initial-run Quick Tip that stays permanently dismissed once closed, and 3-tier per-`person.*` privacy (`dashboard_only` default, `roast_me` opt-in, `ghost` quarantine).
 - **Zero External Helpers & Automatic Dashboard Resource Registration:** Requires `0` `input_*` helpers or YAML packages. Adding the integration automatically serves and registers `/home_chronicle_static/home-chronicle.js` in Lovelace Dashboard Resources (`lovelace/resources`), and deleting the integration cleanly removes the resource and `<config>/.storage/home_chronicle*`.
 
 ---
@@ -62,8 +63,10 @@ Self-contained **Home Assistant Custom Integration + Single-View Group Chat Love
    - **Local LLM (100% self-hosted):** Go to **Settings → Devices & Services → + Add Integration**, search for **Ollama** (or **LocalAI** / **Llama.cpp**), and connect your local model server.
    - **Cloud or LLM-Backed Assist Pipeline:** Add **OpenAI Conversation**, **Google Generative AI**, or **Anthropic** under **Settings → Devices & Services**. *(Note: Home Assistant's built-in non-LLM `conversation.home_assistant` command parser only matches voice commands and cannot generate banter; HomeChronicle automatically detects this during testing.)*
 2. **Customize Cast & AI Inside the Card (Fastest):**
-   - On the **HomeChronicle** card, tap the **`mdi:tune-variant`** toolbar button, the **`Local` / `AI`** header pill, or **Manage Cast Personalities & AI** inside the Settings Gear drawer (visible to Home Assistant Admins).
-   - Pick **10–20 household entities** with Home Assistant's native entity picker (or click **Auto-Suggest Major Appliances**), customize optional nicknames and personality blurbs inline, test your Conversation Agent connection, and tap the top-right **✓ Save** button.
+   - On the **HomeChronicle** card, tap the top-right **Settings Gear (`mdi:cog`)** and click **Manage Cast Personalities & AI** (visible to Home Assistant Admins).
+   - Add devices directly via **Search & Add Any Home Assistant Entity** (`<ha-selector>`), or click **Auto-Suggest Major Appliances** to open a multi-select checkbox dialog showing live appliance states and combined `# / 25 max` capacity.
+   - Review your **Selected Cast Personalities** directly beneath the picker (`#1/25`, `#2/25`, …) and click any row's **Edit (`mdi:pencil-outline`)** button to customize **Display Name**, **Title / Archetype** (dropdown list), **Entity Prompt**, **Rivals** (with 1-tap cast chips, auto-populating when left blank), **Avatar Icon** (auto-populating the entity's assigned Home Assistant MDI icon when left blank), or **Remove Personality from Group Chat**.
+   - Optionally test your Conversation Agent connection and tap the top-right **✓ Save** button.
 3. **Or Configure via Integration Options:**
    - Go to **Settings → Devices & Services → HomeChronicle → Configure** to edit **Group Chat Cast Personalities (10–20 Devices)**, **Assist, Local LLM & House Voice**, **Quiet Hours & Household Privacy**, or **Banter Pacing & Daily AI Quota**.
 
@@ -98,7 +101,10 @@ type: custom:home-chronicle
 admin_lock: true
 title: HomeChronicle
 show_header: true
-show_cast_bar: true
+cast_grid_access: admins_only
+clean_sweep_access: "off"
+hide_messages_access: admins_only
+unhide_messages_access: admins_only
 show_trigger_context: true
 show_budget_badge: true
 show_setup_banner: true
@@ -117,9 +123,12 @@ card_height: 620
 | `admin_lock` | `boolean` | `true` | Visible only to Home Assistant Admins at the top of the Settings Drawer; when checked, hides card settings and the Settings Gear completely from non-admin users. |
 | `title` | `string` | `"HomeChronicle"` | Fallback header title displayed when `house_name` is not set. |
 | `show_header` | `boolean` | `true` | Show or hide the Household Group Chat header and action toolbar. |
-| `show_cast_bar` | `boolean` | `true` | Show the scrollable live Appliance Cast presence strip above the chat feed. |
+| `cast_grid_access` | `string` | `"admins_only"` | Who can expand and view the top collapsible Cast Entities status-pill grid (`"off"`, `"admins_only"`, or `"everyone"`). |
+| `clean_sweep_access` | `string` | `"off"` | Who can see and trigger the Clean Sweep (`mdi:broom`) button (with confirmation dialog and Undo) to clear chat history (`"off"`, `"admins_only"`, or `"everyone"`). |
+| `hide_messages_access` | `string` | `"admins_only"` | Who can hide individual chat messages via `mdi:eye-off-outline` (`"off"`, `"admins_only"`, or `"everyone"`). |
+| `unhide_messages_access` | `string` | `"admins_only"` | Who can reveal hidden chat messages (`mdi:eye-off-outline` / `mdi:eye-outline`) and unhide them (`"off"`, `"admins_only"`, or `"everyone"`). |
 | `show_trigger_context` | `boolean` | `true` | Show the triggering device transition pill above each new banter thread. |
-| `show_budget_badge` | `boolean` | `true` | Display the active House Voice and interactive Local / Assist AI status pill in the header. |
+| `show_budget_badge` | `boolean` | `true` | Display the active House Voice and read-only Local / Assist AI status pill in the header. |
 | `show_setup_banner` | `boolean` | `true` | Show a dismissible Cast & AI Setup tip banner for Home Assistant Admins when in Local Mode or below 6 cast devices. |
 | `hide_roasts` | `boolean` | `false` | Filter out `is_roast: true` Group Chat messages on shared family dashboards. |
 | `haptics` | `boolean` | `true` | Enable native Home Assistant Companion App haptic feedback (`window` `haptic` events, zero audio). |
@@ -135,6 +144,7 @@ card_height: 620
 | :--- | :--- | :--- |
 | `home_chronicle.prompt_banter` | Trigger an immediate household group-chat exchange across active appliances and The House. | `topic` |
 | `home_chronicle.dismiss_chat_message` | Hide a single message from the Household Group Chat feed. | `message_id` |
+| `home_chronicle.restore_chat_message` | Unhide a single hidden Group Chat message by ID, or unhide all hidden messages. | `message_id`, `restore_all` |
 | `home_chronicle.clear_chat_history` | Clear the Household Group Chat ring buffer and post a fresh welcome message. | None |
 
 ```yaml

@@ -65,10 +65,10 @@
           "reset_to_auto_discovered": "Re-Run Smart Auto-Discovery (Replace list with top detected appliances)",
           "auto_cast_appliances": "Automatically Assign Built-in Appliance Archetypes and Icons",
           "chronicle_chime_in": "Allow The House Itself to Chime In as Group Chat Moderator",
-          "cast_overrides_text": "Optional Nickname and Personality Overrides (entity_id: Nickname | Personality)"
+          "cast_overrides_text": "Optional Nickname, Personality and Rivals Overrides (entity_id: Nickname | Personality | Rivals)"
         },
         "data_description": {
-          "cast_overrides_text": "Optional one-per-line overrides, for example binary_sensor.beer_fridge: Garage Fridge | Judges anyone grabbing a soda after 10 PM."
+          "cast_overrides_text": "Optional one-per-line overrides, for example binary_sensor.beer_fridge: Garage Fridge | Judges anyone grabbing a soda after 10 PM | Patio Door."
         }
       },
       "ai_setup": {
@@ -109,7 +109,7 @@
       "cannot_connect_agent": "Could not reach the selected Conversation Agent within 5 seconds. Confirm the agent integration (for example Ollama) is running.",
       "prompt_too_long": "Custom House Voice prompt must be 350 characters or fewer.",
       "invalid_time_format": "Enter time in 24-hour HH:MM format (for example 22:00).",
-      "invalid_cast_format": "Enter one entity_id: Nickname | Personality override per line (or leave blank for Auto-Cast)."
+      "invalid_cast_format": "Enter one entity_id: Nickname | Personality | Rivals override per line (or leave blank for Auto-Cast)."
     }
   }
 }

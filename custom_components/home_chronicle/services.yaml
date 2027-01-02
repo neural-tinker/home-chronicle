@@ -20,6 +20,24 @@ dismiss_chat_message:
       example: "msg_9f8e7d6c5b"
       selector:
         text: {}
+restore_chat_message:
+  name: "Restore Hidden Chat Message"
+  description: "Unhide a single hidden Group Chat message by ID, or unhide all hidden messages."
+  fields:
+    message_id:
+      name: "Message ID"
+      description: "Identifier of a hidden Group Chat message to restore."
+      required: false
+      example: "msg_9f8e7d6c5b"
+      selector:
+        text: {}
+    restore_all:
+      name: "Restore All Hidden Messages"
+      description: "When true, unhides every hidden Group Chat message in the ring buffer."
+      required: false
+      example: false
+      selector:
+        boolean: {}
 clear_chat_history:
   name: "Clear Chat History"
   description: "Clear the Household Group Chat ring buffer and post a fresh welcome message."

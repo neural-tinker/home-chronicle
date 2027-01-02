@@ -508,6 +508,7 @@ class HomeChronicleLlmGovernor:
                     "name": member.get("name") or tracked.get(ent_id) or ent_id,
                     "role": member.get("role") or "",
                     "persona": member.get("persona") or "",
+                    "rivals": member.get("rivals") or "",
                     "live_status": format_entity_live_status(ent_id, st),
                     "is_active": is_entity_currently_active(ent_id, st),
                 }
@@ -537,7 +538,7 @@ class HomeChronicleLlmGovernor:
             self._config.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
         )
         cast_members = resolve_effective_cast_members(
-            tracked, manual_cast, auto_cast=auto_cast
+            tracked, manual_cast, auto_cast=auto_cast, hass=self.hass
         )
         cast_scene = self._build_cast_scene_snapshot(tracked, cast_members)
 

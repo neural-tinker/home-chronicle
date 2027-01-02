@@ -3,8 +3,8 @@
   "domain": "home_chronicle",
   "target_type": "integration",
   "card_title": "HomeChronicle",
-  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.2`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
-  "version": "1.0.2",
+  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.4`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
+  "version": "1.0.4",
   "github_owner": "neural-tinker",
   "repo_name": "home-chronicle",
   "repo_url": "https://github.com/neural-tinker/home-chronicle",
@@ -27,14 +27,16 @@
       "state": "on",
       "attributes": {
         "friendly_name": "Patio Door",
-        "device_class": "door"
+        "device_class": "door",
+        "icon": "mdi:door-open"
       }
     },
     "binary_sensor.kitchen_fridge": {
       "state": "off",
       "attributes": {
         "friendly_name": "Kitchen Fridge",
-        "device_class": "door"
+        "device_class": "door",
+        "icon": "mdi:fridge-outline"
       }
     },
     "sensor.washer_power": {
@@ -42,7 +44,8 @@
       "attributes": {
         "friendly_name": "Laundry Washer",
         "device_class": "power",
-        "unit_of_measurement": "W"
+        "unit_of_measurement": "W",
+        "icon": "mdi:washing-machine"
       }
     },
     "sensor.dryer_power": {
@@ -50,13 +53,15 @@
       "attributes": {
         "friendly_name": "Laundry Dryer",
         "device_class": "power",
-        "unit_of_measurement": "W"
+        "unit_of_measurement": "W",
+        "icon": "mdi:tumble-dryer"
       }
     },
     "lock.front_lock": {
       "state": "locked",
       "attributes": {
-        "friendly_name": "Front Door Lock"
+        "friendly_name": "Front Door Lock",
+        "icon": "mdi:shield-lock-outline"
       }
     },
     "sensor.home_power": {
@@ -64,25 +69,29 @@
       "attributes": {
         "friendly_name": "Whole-Home Power",
         "device_class": "power",
-        "unit_of_measurement": "W"
+        "unit_of_measurement": "W",
+        "icon": "mdi:transmission-tower"
       }
     },
     "vacuum.roborock": {
       "state": "docked",
       "attributes": {
-        "friendly_name": "Hallway Vacuum"
+        "friendly_name": "Hallway Vacuum",
+        "icon": "mdi:robot-vacuum"
       }
     },
     "media_player.living_room_tv": {
-      "state": "idle",
+      "state": "playing",
       "attributes": {
-        "friendly_name": "Living Room TV"
+        "friendly_name": "Living Room TV",
+        "icon": "mdi:television-classic"
       }
     },
     "fan.bedroom_fan": {
       "state": "on",
       "attributes": {
-        "friendly_name": "Bedroom Fan"
+        "friendly_name": "Bedroom Fan",
+        "icon": "mdi:fan"
       }
     }
   },
@@ -117,6 +126,30 @@
         }
       }
     },
+    "restore_chat_message": {
+      "name": "Restore Hidden Chat Message",
+      "description": "Unhide a single hidden Group Chat message by ID, or unhide all hidden messages.",
+      "fields": {
+        "message_id": {
+          "name": "Message ID",
+          "description": "Identifier of a hidden Group Chat message to restore.",
+          "required": false,
+          "example": "msg_9f8e7d6c5b",
+          "selector": {
+            "text": {}
+          }
+        },
+        "restore_all": {
+          "name": "Restore All Hidden Messages",
+          "description": "When true, unhides every hidden Group Chat message in the ring buffer.",
+          "required": false,
+          "example": false,
+          "selector": {
+            "boolean": {}
+          }
+        }
+      }
+    },
     "clear_chat_history": {
       "name": "Clear Chat History",
       "description": "Clear the Household Group Chat ring buffer and post a fresh welcome message.",
@@ -135,7 +168,12 @@
       "admin_lock": true,
       "admin_control_only": false,
       "notifications_enabled": true,
-      "setup_banner_dismissed": false
+      "setup_banner_dismissed": false,
+      "access_policies_configured": false,
+      "cast_grid_access": "admins_only",
+      "clean_sweep_access": "off",
+      "hide_messages_access": "admins_only",
+      "unhide_messages_access": "admins_only"
     },
     "card_settings": {},
     "house": {
@@ -150,7 +188,7 @@
       "active_cast_count": 0,
       "recommended_min_cast": 10,
       "recommended_max_cast": 20,
-      "last_midnight_rollover": "2026-12-31"
+      "last_midnight_rollover": "2027-01-02"
     },
     "setup": {
       "operating_mode": "lite",
@@ -219,7 +257,7 @@
       "setup_banner_dismissed": false
     },
     "budget": {
-      "date": "2026-12-31",
+      "date": "2027-01-02",
       "daily_cap": 40,
       "llm_calls_used": 0,
       "remaining": 40,
@@ -230,7 +268,7 @@
       {
         "id": "welcome_chronicle",
         "thread_id": "thread_boot",
-        "ts": "2026-12-31T23:23:40.148916+00:00",
+        "ts": "2027-01-02T00:06:25.630916+00:00",
         "sender_type": "chronicle",
         "sender_entity": null,
         "sender_name": "The House",
@@ -240,8 +278,12 @@
         "message": "My group chat is open. As appliances cycle on, doors open, and thermostats push back, their banter will stream right here — or tap the chat-plus icon anytime for a live roll call.",
         "trigger_context": "House online",
         "is_roast": false,
-        "dismissed": false
+        "dismissed": false,
+        "seq": 0
       }
-    ]
+    ],
+    "dismissed_chat": [],
+    "dismissed_count": 0,
+    "can_undo_clear": false
   }
 }

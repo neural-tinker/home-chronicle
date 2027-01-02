@@ -76,8 +76,10 @@ from .const import (
 from .discovery import (
     async_discover_persons,
     async_discover_tracked_entities,
+    async_list_disallowed_entity_ids,
     async_list_selectable_entities,
     build_auto_cast_member,
+    is_disallowed_cast_entity,
 )
 
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -149,8 +151,15 @@ def _conversation_agent_selector() -> Any:
     return str
 
 
-def _cast_entity_selector() -> Any:
-    """Return HA's native searchable multi-entity picker for 10-20 cast personalities."""
+def _cast_entity_selector(hass: HomeAssistant | None = None) -> Any:
+    """Return HA's native searchable multi-entity picker excluding `person.*` & HomeChronicle internal entities."""
+    if hass is not None:
+        return selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                multiple=True,
+                exclude_entities=async_list_disallowed_entity_ids(hass),
+            )
+        )
     return selector.EntitySelector(
         selector.EntitySelectorConfig(multiple=True)
     )
@@ -276,7 +285,10 @@ def parse_aliases_text(
                     parsed_overrides[ent_clean] = alias_clean[:80]
 
     result: dict[str, str] = {}
-    for ent_id in selected_ids:
+    for raw_ent_id in selected_ids:
+        ent_id = str(raw_ent_id or "").strip()
+        if not ent_id or is_disallowed_cast_entity(ent_id):
+            continue
         if ent_id in parsed_overrides:
             result[ent_id] = parsed_overrides[ent_id]
         elif ent_id in existing_map and existing_map[ent_id]:
@@ -293,12 +305,23 @@ def parse_aliases_text(
 
 
 def parse_cast_members_input(
-    raw_cast: Any, tracked_entities: dict[str, str]
+    raw_cast: Any,
+    tracked_entities: dict[str, str],
+    existing_cast: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, str]], str | None]:
-    """Parse up to `MAX_CAST_MEMBERS` cast overrides from either structured objects, JSON, or `entity_id: Name | Persona` lines."""
+    """Parse up to `MAX_CAST_MEMBERS` cast overrides from structured objects, JSON, or `entity_id: Name | Persona | Rivals` lines."""
     if raw_cast is None or raw_cast == "" or raw_cast == []:
         return [], None
 
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(existing_cast, list):
+        for prev in existing_cast:
+            if isinstance(prev, dict):
+                prev_id = str(prev.get("entity_id") or "").strip()
+                if prev_id and prev_id not in existing_by_id:
+                    existing_by_id[prev_id] = prev
+
+    parsed_from_text_lines = False
     items: list[dict[str, Any]] = []
     if isinstance(raw_cast, list):
         for elem in raw_cast:
@@ -320,6 +343,7 @@ def parse_cast_members_input(
                 return [], "invalid_cast_format"
             items = list(loaded)
         else:
+            parsed_from_text_lines = True
             for line in text.splitlines():
                 stripped = line.strip()
                 if not stripped:
@@ -330,15 +354,16 @@ def parse_cast_members_input(
                 ent_clean = ent_part.strip()
                 if not ent_clean or "." not in ent_clean:
                     return [], "invalid_cast_format"
-                if "|" in detail_part:
-                    name_part, persona_part = detail_part.split("|", 1)
-                else:
-                    name_part, persona_part = detail_part, ""
+                segments = [seg.strip() for seg in detail_part.split("|", 2)]
+                name_part = segments[0] if len(segments) >= 1 else ""
+                persona_part = segments[1] if len(segments) >= 2 else ""
+                rivals_part = segments[2] if len(segments) >= 3 else ""
                 items.append(
                     {
                         "entity_id": ent_clean,
-                        "name": name_part.strip(),
-                        "persona": persona_part.strip(),
+                        "name": name_part,
+                        "persona": persona_part,
+                        "rivals": rivals_part,
                     }
                 )
     else:
@@ -348,30 +373,47 @@ def parse_cast_members_input(
     seen_ids: set[str] = set()
     for raw_item in items:
         ent_id = str(raw_item.get("entity_id") or "").strip()
-        if not ent_id or "." not in ent_id or ent_id in seen_ids:
+        if (
+            not ent_id
+            or "." not in ent_id
+            or ent_id in seen_ids
+            or is_disallowed_cast_entity(ent_id)
+        ):
             continue
         if ent_id not in tracked_entities:
             continue
         seen_ids.add(ent_id)
+        prev_entry = existing_by_id.get(ent_id, {}) if parsed_from_text_lines else {}
         auto_defaults = build_auto_cast_member(
             ent_id, tracked_entities.get(ent_id, "")
         )
-        normalized.append(
-            {
-                "entity_id": ent_id,
-                "name": str(raw_item.get("name") or auto_defaults["name"]).strip()[:60],
-                "role": str(raw_item.get("role") or auto_defaults["role"]).strip()[:40],
-                "persona": str(
-                    raw_item.get("persona") or auto_defaults["persona"]
-                ).strip()[:200],
-                "avatar": str(
-                    raw_item.get("avatar") or auto_defaults["avatar"]
-                ).strip()[:60],
-                "accent_color": str(
-                    raw_item.get("accent_color") or auto_defaults["accent_color"]
-                ).strip()[:24],
-            }
-        )
+        entry_out: dict[str, str] = {
+            "entity_id": ent_id,
+            "name": str(raw_item.get("name") or auto_defaults["name"]).strip()[:60],
+        }
+        raw_role = str(
+            raw_item.get("role") or prev_entry.get("role") or ""
+        ).strip()[:40]
+        if raw_role:
+            entry_out["role"] = raw_role
+        raw_persona = str(raw_item.get("persona") or "").strip()[:200]
+        if raw_persona:
+            entry_out["persona"] = raw_persona
+        raw_rivals = str(raw_item.get("rivals") or "").strip()[:160]
+        if raw_rivals:
+            entry_out["rivals"] = raw_rivals
+        raw_avatar = str(
+            raw_item.get("avatar") or prev_entry.get("avatar") or ""
+        ).strip()[:60]
+        if raw_avatar.startswith("mdi:"):
+            entry_out["avatar"] = raw_avatar
+        raw_accent = str(
+            raw_item.get("accent_color") or prev_entry.get("accent_color") or ""
+        ).strip()[:24]
+        if raw_accent:
+            entry_out["accent_color"] = raw_accent
+
+        normalized.append(entry_out)
         if len(normalized) >= MAX_CAST_MEMBERS:
             break
 
@@ -381,7 +423,7 @@ def parse_cast_members_input(
 def format_cast_overrides_lines(
     cast_members: list[dict[str, Any]], tracked: dict[str, str]
 ) -> str:
-    """Format custom cast entries strictly for active `tracked` entities as `entity_id: Name | Persona` lines."""
+    """Format custom cast entries strictly for active `tracked` entities as `entity_id: Name | Persona | Rivals` lines."""
     lines: list[str] = []
     for item in cast_members:
         if not isinstance(item, dict):
@@ -391,7 +433,13 @@ def format_cast_overrides_lines(
             continue
         nm = str(item.get("name") or tracked.get(eid) or eid).strip()
         persona = str(item.get("persona") or "").strip()
-        lines.append(f"{eid}: {nm} | {persona}" if persona else f"{eid}: {nm}")
+        rivals = str(item.get("rivals") or "").strip()
+        if rivals:
+            lines.append(f"{eid}: {nm} | {persona} | {rivals}")
+        elif persona:
+            lines.append(f"{eid}: {nm} | {persona}")
+        else:
+            lines.append(f"{eid}: {nm}")
     return "\n".join(lines)
 
 
@@ -507,12 +555,18 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             chosen_ids = user_input.get(CONF_TRACKED_ENTITIES)
             if isinstance(chosen_ids, dict):
-                tracked_map = {str(k): str(v) for k, v in chosen_ids.items()}
+                tracked_map = {
+                    str(k).strip(): str(v)
+                    for k, v in chosen_ids.items()
+                    if str(k).strip() and not is_disallowed_cast_entity(str(k))
+                }
             elif isinstance(chosen_ids, list):
                 clean_ids = [
                     str(eid).strip()
                     for eid in chosen_ids
-                    if str(eid).strip() and "." in str(eid).strip()
+                    if str(eid).strip()
+                    and "." in str(eid).strip()
+                    and not is_disallowed_cast_entity(str(eid))
                 ][:MAX_CAST_MEMBERS]
                 tracked_map = parse_aliases_text(
                     None, clean_ids, preselected, selectable
@@ -526,7 +580,7 @@ class HomeChronicleConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = self.add_suggested_values_to_schema(
             vol.Schema(
                 {
-                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(),
+                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(self.hass),
                 }
             ),
             {CONF_TRACKED_ENTITIES: list(preselected.keys())},
@@ -679,7 +733,11 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         """Select ~10-20 Group Chat Appliance Personalities and optional nickname/persona lines."""
         current = self._current()
         existing_tracked = (
-            dict(current.get(CONF_TRACKED_ENTITIES))
+            {
+                str(k).strip(): str(v)
+                for k, v in current.get(CONF_TRACKED_ENTITIES, {}).items()
+                if str(k).strip() and not is_disallowed_cast_entity(str(k))
+            }
             if isinstance(current.get(CONF_TRACKED_ENTITIES), dict)
             else {}
         )
@@ -705,16 +763,22 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                     [
                         str(x).strip()
                         for x in raw_selected
-                        if str(x).strip() and "." in str(x).strip()
+                        if str(x).strip()
+                        and "." in str(x).strip()
+                        and not is_disallowed_cast_entity(str(x))
                     ][:MAX_CAST_MEMBERS]
                     if isinstance(raw_selected, list)
                     else list(existing_tracked.keys())
                 )
-                raw_overrides = (
-                    user_input.get(CONF_CAST_MEMBERS)
-                    if CONF_CAST_MEMBERS in user_input
-                    else user_input.get("cast_overrides_text", "")
-                )
+                has_explicit_cast_list = CONF_CAST_MEMBERS in user_input
+                has_text_overrides = "cast_overrides_text" in user_input
+                if has_explicit_cast_list:
+                    raw_overrides: Any = user_input.get(CONF_CAST_MEMBERS)
+                elif has_text_overrides:
+                    raw_overrides = user_input.get("cast_overrides_text", "")
+                else:
+                    raw_overrides = existing_cast
+
                 updated_tracked = parse_aliases_text(
                     raw_overrides if isinstance(raw_overrides, str) else None,
                     selected_list,
@@ -722,7 +786,9 @@ class HomeChronicleOptionsFlow(OptionsFlow):
                     selectable,
                 )
                 parsed_cast, err = parse_cast_members_input(
-                    raw_overrides, updated_tracked
+                    raw_overrides,
+                    updated_tracked,
+                    existing_cast=existing_cast if not has_explicit_cast_list else None,
                 )
 
             if err:
@@ -770,7 +836,7 @@ class HomeChronicleOptionsFlow(OptionsFlow):
         schema = self.add_suggested_values_to_schema(
             vol.Schema(
                 {
-                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(),
+                    vol.Optional(CONF_TRACKED_ENTITIES): _cast_entity_selector(self.hass),
                     vol.Optional("reset_to_auto_discovered"): bool,
                     vol.Optional(CONF_AUTO_CAST_APPLIANCES): bool,
                     vol.Optional(CONF_CHRONICLE_CHIME_IN): bool,

@@ -189,6 +189,30 @@ const SANDBOX_MDI_PATHS = Object.freeze({
     "M18 2.01L6 2C4.89 2 4 2.89 4 4V20C4 21.11 4.89 22 6 22H18C19.11 22 20 21.11 20 20V4C20 2.89 19.11 2.01 18 2.01M18 20H6V4H18V20M10 6A1 1 0 0 1 9 7A1 1 0 0 1 8 6A1 1 0 0 1 9 5A1 1 0 0 1 10 6M14 6A1 1 0 0 1 13 7A1 1 0 0 1 12 6A1 1 0 0 1 13 5A1 1 0 0 1 14 6M12 9A5 5 0 0 0 7 14A5 5 0 0 0 12 19A5 5 0 0 0 17 14A5 5 0 0 0 12 9M12 17A3 3 0 0 1 9 14A3 3 0 0 1 12 11A3 3 0 0 1 15 14A3 3 0 0 1 12 17Z",
   "mdi:thermostat":
     "M12 2A10 10 0 0 0 2 12A10 10 0 0 0 12 22A10 10 0 0 0 22 12A10 10 0 0 0 12 2M12 4A8 8 0 0 1 20 12A8 8 0 0 1 12 20A8 8 0 0 1 4 12A8 8 0 0 1 12 4M12 6A6 6 0 0 0 6 12A6 6 0 0 0 12 18A6 6 0 0 0 18 12A6 6 0 0 0 12 6M12 8A4 4 0 0 1 16 12A4 4 0 0 1 12 16A4 4 0 0 1 8 12A4 4 0 0 1 12 8Z",
+  "mdi:dots-horizontal":
+    "M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z",
+  "mdi:undo":
+    "M12.5,8C9.85,8 7.45,9 5.6,10.6L2,7V16H11L7.38,12.38C8.77,11.22 10.54,10.5 12.5,10.5C16.04,10.5 19.05,12.81 20.1,16L22.47,15.22C21.08,11.03 17.15,8 12.5,8Z",
+  "mdi:arrow-up":
+    "M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z",
+  "mdi:eye-check-outline":
+    "M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C12.36,19.5 12.72,19.48 13.08,19.45C13.03,19.14 13,18.82 13,18.5C13,18.14 13.04,17.78 13.1,17.42C12.74,17.47 12.37,17.5 12,17.5C8.24,17.5 4.83,15.36 3.18,12C4.83,8.64 8.24,6.5 12,6.5C15.76,6.5 19.17,8.64 20.82,12C20.57,12.5 20.28,12.97 19.96,13.42C20.5,13.68 21,14.03 21.43,14.44C22.07,13.7 22.6,12.88 23,12C21.27,7.61 17,4.5 12,4.5M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M21.34,15.84L17.75,19.43L16.16,17.84L15,19L17.75,22L22.5,17.25L21.34,15.84Z",
+  "mdi:door":
+    "M8,3C6.89,3 6,3.89 6,5V21H18V5C18,3.89 17.11,3 16,3H8M8,5H16V19H8V5M13,11V13H15V11H13Z",
+  "mdi:door-open":
+    "M12,3C10.89,3 10,3.89 10,5H3V19H2V21H22V19H21V5C21,3.89 20.11,3 19,3H12M12,5H19V19H12V5M5,11H7V13H5V11Z",
+  "mdi:fan":
+    "M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12.5,2C17,2 17.11,5.57 14.75,6.75C13.76,7.24 13.32,8.29 13.13,9.22C13.61,9.42 14.03,9.73 14.35,10.13C18.05,8.13 22.03,8.92 22.03,12.5C22.03,17 18.46,17.1 17.28,14.73C16.78,13.74 15.72,13.3 14.79,13.11C14.59,13.59 14.28,14 13.88,14.34C15.87,18.03 15.08,22 11.5,22C7,22 6.91,18.42 9.27,17.24C10.25,16.75 10.69,15.71 10.89,14.79C10.4,14.59 9.97,14.27 9.65,13.87C5.96,15.85 2,15.07 2,11.5C2,7 5.56,6.89 6.74,9.26C7.24,10.25 8.29,10.68 9.22,10.87C9.41,10.39 9.73,9.97 10.14,9.65C8.15,5.96 8.94,2 12.5,2Z",
+  "mdi:transmission-tower":
+    "M8.28,5.45L6.5,4.55L7.76,2H16.23L17.5,4.55L15.72,5.44L15,4H9L8.28,5.45M18.62,8H14.09L13.3,5H10.7L9.91,8H5.38L4.1,10.55L5.89,11.44L6.62,10H9.38L7.29,18H5V20H19V18H16.71L14.62,10H17.38L18.11,11.45L19.9,10.55L18.62,8M12,15.89L10.36,10H13.64L12,15.89Z",
+  "mdi:television-classic":
+    "M8.16,3L6.75,4.41L9.34,7H4C2.89,7 2,7.89 2,9V19C2,20.11 2.89,21 4,21H20C21.11,21 22,20.11 22,19V9C22,7.89 21.11,7 20,7H14.66L17.25,4.41L15.84,3L12,6.84L8.16,3M4,9H17V19H4V9M19.5,9A1,1 0 0,1 20.5,10A1,1 0 0,1 19.5,11A1,1 0 0,1 18.5,10A1,1 0 0,1 19.5,9M19.5,12A1,1 0 0,1 20.5,13A1,1 0 0,1 19.5,14A1,1 0 0,1 18.5,13A1,1 0 0,1 19.5,12Z",
+  "mdi:lightbulb-on-outline":
+    "M12,6A6,6 0 0,1 18,12C18,14.22 16.79,16.16 15,17.2V19A1,1 0 0,1 14,20H10A1,1 0 0,1 9,19V17.2C7.21,16.16 6,14.22 6,12A6,6 0 0,1 12,6M14,21V22A1,1 0 0,1 13,23H11A1,1 0 0,1 10,22V21H14M20,11H23V13H20V11M1,11H4V13H1V11M13,1V4H11V1H13M4.92,3.5L7.05,5.64L5.63,7.05L3.5,4.93L4.92,3.5M16.95,5.63L19.07,3.5L20.5,4.93L18.37,7.05L16.95,5.63Z",
+  "mdi:pencil-outline":
+    "M14.06,9L15,9.94L5.92,19H5V18.08L14.06,9M17.66,3C17.41,3 17.15,3.1 16.96,3.29L15.13,5.12L18.88,8.87L20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18.17,3.09 17.92,3 17.66,3M14.06,6.19L3,17.25V21H6.75L17.81,9.94L14.06,6.19Z",
+  "mdi:delete-outline":
+    "M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19M8,9H16V19H8V9M15.5,4L14.5,3H9.5L8.5,4H5V6H19V4H15.5Z",
 });
 
 function resolveSandboxMdiPath(iconName) {
@@ -2715,6 +2739,12 @@ class HomeChronicleMockBackend {
         admin_lock: true,
         admin_lock_overridden: false,
         admin_control_only: false,
+        cast_grid_access: "admins_only",
+        clean_sweep_access: "off",
+        hide_messages_access: "admins_only",
+        unhide_messages_access: "admins_only",
+        setup_banner_dismissed: false,
+        access_policies_configured: false,
       },
       card_settings: {},
       house: {
@@ -2906,9 +2936,16 @@ class HomeChronicleMockBackend {
 
   getStateForUser(_user, includeRoasts = true) {
     const snap = deepClone(this.state);
-    snap.group_chat = (snap.group_chat || []).filter(
+    const allChat = Array.isArray(snap.group_chat) ? snap.group_chat : [];
+    snap.group_chat = allChat.filter(
       (m) => !m.dismissed && (includeRoasts || !m.is_roast)
     );
+    snap.dismissed_chat = allChat.filter(
+      (m) => Boolean(m.dismissed) && (includeRoasts || !m.is_roast)
+    );
+    snap.dismissed_count = snap.dismissed_chat.length;
+    snap.can_undo_clear =
+      Array.isArray(this._lastClearedChat) && this._lastClearedChat.length > 0;
     return snap;
   }
 
@@ -3077,6 +3114,20 @@ class HomeChronicleMockBackend {
       if ("admin_control_only" in payload) {
         this.state.global_settings.admin_control_only = Boolean(payload.admin_control_only);
       }
+      for (const policyKey of [
+        "cast_grid_access",
+        "clean_sweep_access",
+        "hide_messages_access",
+        "unhide_messages_access",
+      ]) {
+        if (policyKey in payload) {
+          const val = String(payload[policyKey] || "").trim();
+          if (val === "off" || val === "admins_only" || val === "everyone") {
+            this.state.global_settings[policyKey] = val;
+            this.state.global_settings.access_policies_configured = true;
+          }
+        }
+      }
     } else if (action === "reset_admin_lock_override") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       this.state.global_settings.admin_lock_overridden = false;
@@ -3110,10 +3161,33 @@ class HomeChronicleMockBackend {
       for (const msg of this.state.group_chat) {
         if (msg.id === mid) msg.dismissed = true;
       }
+      this.pushLog("Hide Message", `Hidden ${mid}`);
+    } else if (action === "restore_chat_message") {
+      const restoreAll = Boolean(payload.restore_all);
+      const mid = String(payload.message_id || payload.id || "");
+      let restored = 0;
+      for (const msg of this.state.group_chat) {
+        if (msg.dismissed && (restoreAll || msg.id === mid)) {
+          msg.dismissed = false;
+          restored += 1;
+        }
+      }
+      extraMeta = { restored_count: restored };
+      this.pushLog("Unhide", `Restored ${restored} hidden message(s)`);
     } else if (action === "clear_chat_history") {
-      if (!isAdmin) throw new Error("Unauthorized: Admin role required");
+      const policy = this.state.global_settings.clean_sweep_access || "off";
+      if (policy === "off" || (policy === "admins_only" && !isAdmin)) {
+        if (!isAdmin) throw new Error("Unauthorized: Clean Sweep not permitted");
+      }
+      this._lastClearedChat = deepClone(this.state.group_chat || []);
       this.state.group_chat = [];
-      this.pushLog("Clear Chat", "Cleared Household Group Chat history");
+      this.pushLog("Clear Chat", "Cleared Household Group Chat history (Undo ready)");
+    } else if (action === "undo_clear_chat_history") {
+      if (Array.isArray(this._lastClearedChat) && this._lastClearedChat.length > 0) {
+        this.state.group_chat = deepClone(this._lastClearedChat);
+        this._lastClearedChat = [];
+        this.pushLog("Undo Clear", `Restored ${this.state.group_chat.length} chat messages`);
+      }
     } else if (action === "suggest_cast_entities") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       extraMeta = {
@@ -3217,7 +3291,9 @@ class HomeChronicleMockBackend {
             name: resolvedName,
             persona: String(custom.persona || base.persona),
             role: String(custom.role || base.role),
+            rivals: String(custom.rivals || base.rivals || ""),
             avatar: String(custom.avatar || base.avatar),
+            assigned_icon: String(base.assigned_icon || base.avatar),
             accent_color: String(custom.accent_color || base.accent_color),
           };
         });
@@ -3259,6 +3335,7 @@ class HomeChronicleMockBackend {
     } else if (action === "dismiss_setup_banner") {
       if (!isAdmin) throw new Error("Unauthorized: Admin role required");
       if (this.state.setup) this.state.setup.setup_banner_dismissed = true;
+      if (this.state.global_settings) this.state.global_settings.setup_banner_dismissed = true;
     }
 
     this._bumpAndNotify();
@@ -3476,6 +3553,15 @@ async function bootstrapSandbox() {
       }
       if (wsType === `${domain}/chat/dismiss`) {
         const res = pyBackend.mutate(getActiveUser(), "dismiss_chat_message", { message_id: msg.message_id });
+        renderBackendInspector();
+        renderEntitiesPanel();
+        return res;
+      }
+      if (wsType === `${domain}/chat/restore`) {
+        const res = pyBackend.mutate(getActiveUser(), "restore_chat_message", {
+          message_id: msg.message_id,
+          restore_all: Boolean(msg.restore_all),
+        });
         renderBackendInspector();
         renderEntitiesPanel();
         return res;

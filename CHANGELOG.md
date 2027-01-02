@@ -4,6 +4,13 @@ All notable changes to **HomeChronicle** (`home-chronicle` / `custom_components/
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2027-01-02
+
+- **Reverse-Chronological Household Group Chat & Permanent Quick Tip Dismissal:** Displays newest appliance banter threads at the top of the feed with a jump-to-newest button (`mdi:arrow-up`) and a hydration-gated Quick Tip banner that stays permanently dismissed across reloads and dashboard switches once closed.
+- **Collapsible Status-Colored Cast Grid & Role-Based Admin Access Policies:** Replaces `show_cast_bar` with a default-collapsed, responsive status-colored Cast Entities Grid (`cast_grid_access`) plus Admin-configurable role policies (`"off"`, `"admins_only"`, `"everyone"`) for Clean Sweep (`clean_sweep_access`, with Top-Layer confirmation dialog and post-clear Undo), hiding individual messages (`hide_messages_access`), and revealing/unhiding hidden messages (`unhide_messages_access`, `home_chronicle.restore_chat_message`).
+- **Device-Deduplicated Auto-Suggest & Per-Entity Cast Personality Editor Modals:** Adds a stacked **Auto-Suggest Appliances** multi-select `<dialog>` (`25` max cast capacity, deduplicating redundant sub-entities per physical device) and a stacked **Edit Personality** `<dialog>` with Archetype Title dropdown, Prompt, Rivals with 1-tap cast chips, native `<ha-selector>` icon picker preserving each entity's assigned Home Assistant `mdi:*` icon, and Remove action.
+- **Standards & Backend Hardening:** Full `WB-*`, `WBI-*`, and `MODAL-*` compliance across all 4 Top-Layer `<dialog>` modals and backend WebSocket/service ACLs.
+
 ## [1.0.2] - 2026-12-31
 
 - **Single-View Household Appliance Group Chat Pivot:** Streamlined **HomeChronicle** into one focused chronological group chat where **10–20 major household appliances** banter and react to real state changes while **The House** (`house_name`) moderates in first person (`observant_home`, `weary_foundation`, `dignified_manor`, `smart_chassis`, `deadpan_house`, or `custom`)—removing RPG quests, streaks, XP, and multi-tab clutter.

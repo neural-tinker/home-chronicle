@@ -45,6 +45,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_mutate)
     websocket_api.async_register_command(hass, ws_chat_subscribe)
     websocket_api.async_register_command(hass, ws_chat_dismiss)
+    websocket_api.async_register_command(hass, ws_chat_restore)
     websocket_api.async_register_command(hass, ws_household_users)
 
 
@@ -71,8 +72,10 @@ async def ws_get_state(
         return
     await manager.async_load()
     user_id = connection.user.id if connection.user else None
+    is_admin = bool(connection.user and connection.user.is_admin)
     state = manager.get_state_for_user(
         user_id,
+        is_admin=is_admin,
         include_roasts=bool(msg.get("include_roasts", True)),
         quiet_hours_active=_is_quiet_now(hass),
     )
@@ -103,12 +106,14 @@ async def ws_subscribe(
     await manager.async_load()
     msg_id = msg["id"]
     user_id = connection.user.id if connection.user else None
+    is_admin = bool(connection.user and connection.user.is_admin)
     include_roasts = bool(msg.get("include_roasts", True))
 
     @callback
     def _push_update() -> None:
         state = manager.get_state_for_user(
             user_id,
+            is_admin=is_admin,
             include_roasts=include_roasts,
             quiet_hours_active=_is_quiet_now(hass),
         )
@@ -188,6 +193,54 @@ async def ws_chat_dismiss(
             user=connection.user,
             action="dismiss_chat_message",
             payload={"message_id": msg["message_id"]},
+        )
+    except Unauthorized:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You do not have permission for this action.",
+        )
+        return
+    except (ValueError, TypeError) as err:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            str(err),
+        )
+        return
+    connection.send_result(msg["id"], {"state": state, "meta": meta})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/chat/restore",
+        vol.Optional("message_id", default=""): str,
+        vol.Optional("restore_all", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_chat_restore(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Unhide a single Group Chat message by `message_id` or restore all hidden messages."""
+    manager = _get_manager(hass)
+    if manager is None:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNKNOWN_COMMAND,
+            "HomeChronicle integration is not loaded.",
+        )
+        return
+    try:
+        state, meta = await manager.async_mutate(
+            user=connection.user,
+            action="restore_chat_message",
+            payload={
+                "message_id": msg.get("message_id", ""),
+                "restore_all": bool(msg.get("restore_all", False)),
+            },
         )
     except Unauthorized:
         connection.send_error(

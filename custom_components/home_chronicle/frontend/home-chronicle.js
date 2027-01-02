@@ -1,28 +1,43 @@
 /*!
  * HomeChronicle (home-chronicle)
- * @version 1.0.2
+ * @version 1.0.4
  * @author neural-tinker
  * @license MIT
- * Copyright (c) 2026 neural-tinker
+ * Copyright (c) 2027 neural-tinker
  * Bundled Lovelace card module for Home Assistant custom integration (HACS & HA Marketplace).
  */
 
 const CARD_TAG = "home-chronicle";
 const EDITOR_TAG = `${CARD_TAG}-editor`;
 const CARD_TITLE = "HomeChronicle";
-const CARD_VERSION = "1.0.2";
+const CARD_VERSION = "1.0.4";
 const CARD_DESCRIPTION =
   "Household appliance group chat moderated in first person by your home itself.";
 const DOMAIN = "home_chronicle";
 const CARD_PREFIX = "home_chronicle";
 const STORAGE_PREFIX = CARD_TAG.replace(/-/g, "_");
+const SETUP_BANNER_DISMISSED_KEY = `${STORAGE_PREFIX}_setup_banner_dismissed`;
 const ASSET_BASE_URL = `/${DOMAIN}_static/assets`;
 const SAVE_DEBOUNCE_MS = 400;
 const HOUSE_AVATAR_ICON = "mdi:home-heart";
 const MAX_CAST_PERSONALITIES = 25;
+const MAX_CAST_RIVALS_CHARS = 160;
 
 // Populated automatically by `/ha publish` if `frontend/assets/*` exists
 const INLINE_ASSETS = Object.freeze({});
+
+const ACCESS_POLICY_VALUES = Object.freeze(new Set(["off", "admins_only", "everyone"]));
+const ACCESS_POLICY_KEYS = Object.freeze([
+  "cast_grid_access",
+  "clean_sweep_access",
+  "hide_messages_access",
+  "unhide_messages_access",
+]);
+const ACCESS_POLICY_OPTIONS = Object.freeze([
+  { value: "off", label: "Off (Disabled)" },
+  { value: "admins_only", label: "Admins Only" },
+  { value: "everyone", label: "All Users (Admins & Household)" },
+]);
 
 const DEFAULT_CONFIG = Object.freeze({
   type: `custom:${CARD_TAG}`,
@@ -30,7 +45,10 @@ const DEFAULT_CONFIG = Object.freeze({
   admin_lock: true,
   title: "HomeChronicle",
   show_header: true,
-  show_cast_bar: true,
+  cast_grid_access: "admins_only",
+  clean_sweep_access: "off",
+  hide_messages_access: "admins_only",
+  unhide_messages_access: "admins_only",
   show_trigger_context: true,
   show_budget_badge: true,
   show_setup_banner: true,
@@ -54,9 +72,32 @@ const EDITOR_SCHEMA = Object.freeze([
     type: "boolean",
   },
   {
-    key: "show_cast_bar",
-    label: "Show Appliance Cast Presence Strip",
-    type: "boolean",
+    key: "cast_grid_access",
+    label: "Entity Cast Grid Visibility",
+    type: "select",
+    adminOnly: true,
+    options: ACCESS_POLICY_OPTIONS,
+  },
+  {
+    key: "clean_sweep_access",
+    label: "Allow Clean Sweep (Clear Chat)",
+    type: "select",
+    adminOnly: true,
+    options: ACCESS_POLICY_OPTIONS,
+  },
+  {
+    key: "hide_messages_access",
+    label: "Allow Hiding Chat Messages",
+    type: "select",
+    adminOnly: true,
+    options: ACCESS_POLICY_OPTIONS,
+  },
+  {
+    key: "unhide_messages_access",
+    label: "Allow Viewing & Unhiding Hidden Messages",
+    type: "select",
+    adminOnly: true,
+    options: ACCESS_POLICY_OPTIONS,
   },
   {
     key: "show_trigger_context",
@@ -115,6 +156,15 @@ const EDITOR_SCHEMA = Object.freeze([
 
 const ALLOWED_CONFIG_KEYS = Object.freeze(new Set(Object.keys(DEFAULT_CONFIG)));
 
+const ADMIN_ONLY_KEYS = Object.freeze(
+  new Set([
+    "admin_lock",
+    ...EDITOR_SCHEMA.filter((field) => field && field.adminOnly === true && field.key).map(
+      (field) => field.key
+    ),
+  ])
+);
+
 const USER_SPECIFIC_KEYS = Object.freeze(
   new Set(
     EDITOR_SCHEMA.filter((field) => field && field.scope === "user" && field.key).map(
@@ -152,6 +202,29 @@ const LITE_PERSONA_OPTIONS = Object.freeze([
 const CAST_ENTITY_SELECTOR_DESCRIPTOR = Object.freeze({
   entity: Object.freeze({}),
 });
+
+const CAST_ICON_SELECTOR_DESCRIPTOR = Object.freeze({
+  icon: Object.freeze({}),
+});
+
+const DISALLOWED_CAST_DOMAINS = new Set([
+  "person",
+  DOMAIN,
+  "conversation",
+  "zone",
+  "persistent_notification",
+]);
+
+function isDisallowedCastEntity(entityId) {
+  const clean = String(entityId || "").trim().toLowerCase();
+  if (!clean || !clean.includes(".")) return true;
+  const dotIdx = clean.indexOf(".");
+  const domain = clean.slice(0, dotIdx);
+  const objectId = clean.slice(dotIdx + 1);
+  if (DISALLOWED_CAST_DOMAINS.has(domain)) return true;
+  if (objectId.startsWith(`${DOMAIN}_`) || clean.includes(`.${DOMAIN}_`)) return true;
+  return false;
+}
 
 const FALLBACK_DEMO_STATE = Object.freeze({
   revision: 1,
@@ -200,7 +273,9 @@ const FALLBACK_DEMO_STATE = Object.freeze({
         name: "Living Room Thermostat",
         role: "Hearth Keeper",
         persona: "Fussy temperature perfectionist outraged whenever doors open while heating",
+        rivals: "Patio Door",
         avatar: "mdi:thermostat",
+        assigned_icon: "mdi:thermostat",
         accent_color: "#fb8c00",
         state: "heat",
         live_status: "heat · heating · 71°",
@@ -211,7 +286,9 @@ const FALLBACK_DEMO_STATE = Object.freeze({
         name: "Patio Door",
         role: "Threshold Warden",
         persona: "Gossipy entryway lookout reporting breezes and pacing",
-        avatar: "mdi:door-open",
+        rivals: "Living Room Thermostat",
+        avatar: "mdi:door",
+        assigned_icon: "mdi:door",
         accent_color: "#5e35b1",
         state: "on",
         live_status: "open",
@@ -222,7 +299,9 @@ const FALLBACK_DEMO_STATE = Object.freeze({
         name: "Kitchen Fridge",
         role: "Frost Keeper",
         persona: "Crisp, snack-counting guardian of chilled shelves",
-        avatar: "mdi:fridge-outline",
+        rivals: "Kitchen Furnace, Grid Accountant",
+        avatar: "mdi:door",
+        assigned_icon: "mdi:door",
         accent_color: "#0288d1",
         state: "off",
         live_status: "closed",
@@ -233,7 +312,9 @@ const FALLBACK_DEMO_STATE = Object.freeze({
         name: "Laundry Washer",
         role: "Suds Captain",
         persona: "Hardworking spin-cycle quartermaster who passes wet towels to the Dryer",
-        avatar: "mdi:washing-machine",
+        rivals: "Tumble Sage, Boiler Titan",
+        avatar: "mdi:flash",
+        assigned_icon: "mdi:flash",
         accent_color: "#00897b",
         state: "2",
         live_status: "2 W",
@@ -272,7 +353,7 @@ const FALLBACK_DEMO_STATE = Object.freeze({
       sender_entity: "binary_sensor.patio_door",
       sender_name: "Patio Door",
       sender_role: "Threshold Warden",
-      avatar: "mdi:door-open",
+      avatar: "mdi:door",
       accent_color: "#5e35b1",
       message: "Swung wide open! Letting a crisp breeze roll right into the living room.",
       trigger_context: "Patio Door → open",
@@ -301,6 +382,25 @@ const FALLBACK_DEMO_STATE = Object.freeze({
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 let haSelectorWarmPromise = null;
+let lastHydratedChronicleSnapshot = null;
+
+function readLocalSetupBannerDismissed() {
+  try {
+    return window.localStorage.getItem(SETUP_BANNER_DISMISSED_KEY) === "true";
+  } catch (_) {
+    return false;
+  }
+}
+
+function writeLocalSetupBannerDismissed(dismissed) {
+  try {
+    if (dismissed) {
+      window.localStorage.setItem(SETUP_BANNER_DISMISSED_KEY, "true");
+    } else {
+      window.localStorage.removeItem(SETUP_BANNER_DISMISSED_KEY);
+    }
+  } catch (_) {}
+}
 
 /* -------------------------------------------------------------------------- */
 /* Utility Helpers                                                            */
@@ -318,12 +418,27 @@ function deepClone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function normalizeAccessPolicy(rawVal, fallback = "off") {
+  const clean = String(rawVal || "").trim().toLowerCase();
+  return ACCESS_POLICY_VALUES.has(clean) ? clean : fallback;
+}
+
 function stripUnknownConfigKeys(rawConfig) {
   if (!rawConfig || typeof rawConfig !== "object") return {};
   const cleaned = {};
+  if (
+    !Object.prototype.hasOwnProperty.call(rawConfig, "cast_grid_access") &&
+    rawConfig.show_cast_bar === false
+  ) {
+    cleaned.cast_grid_access = "off";
+  }
   for (const key of Object.keys(rawConfig)) {
     if (ALLOWED_CONFIG_KEYS.has(key)) {
-      cleaned[key] = deepClone(rawConfig[key]);
+      if (ACCESS_POLICY_KEYS.includes(key)) {
+        cleaned[key] = normalizeAccessPolicy(rawConfig[key], DEFAULT_CONFIG[key]);
+      } else {
+        cleaned[key] = deepClone(rawConfig[key]);
+      }
     }
   }
   return cleaned;
@@ -463,12 +578,18 @@ function clearLocalAdminLockOverride(cardId) {
 function sanitizeOverrideForCaller(candidateConfig, isLocked, isAdmin) {
   if (!candidateConfig || typeof candidateConfig !== "object") return {};
   const cleaned = stripUnknownConfigKeys(candidateConfig);
-  if (isAdmin || !isLocked) {
+  if (isAdmin) {
+    return cleaned;
+  }
+  if (!isLocked) {
+    for (const adminKey of ADMIN_ONLY_KEYS) {
+      delete cleaned[adminKey];
+    }
     return cleaned;
   }
   const filtered = {};
   for (const key of USER_SPECIFIC_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(cleaned, key)) {
+    if (Object.prototype.hasOwnProperty.call(cleaned, key) && !ADMIN_ONLY_KEYS.has(key)) {
       filtered[key] = deepClone(cleaned[key]);
     }
   }
@@ -633,7 +754,7 @@ function createIcon(mdiName, ariaHidden = true) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Client-Side Archetype Preview Helper (Matches Backend `AUTO_CAST`)         */
+/* Client-Side Archetype, Assigned Entity Icon & Auto-Rivals Helpers          */
 /* -------------------------------------------------------------------------- */
 
 const CLIENT_ARCHETYPES = Object.freeze([
@@ -641,73 +762,89 @@ const CLIENT_ARCHETYPES = Object.freeze([
     keywords: ["fridge", "refrigerator", "freezer", "ice_maker"],
     domains: ["binary_sensor", "sensor", "switch", "climate"],
     role: "Frost Keeper",
+    hint: "Fridge & Freezer",
     persona:
       "Crisp, snack-counting guardian of chilled shelves who hates indecisive door-staring and midnight raids",
     avatar: "mdi:fridge-outline",
     accent_color: "#0288d1",
+    rival_roles: ["Kitchen Furnace", "Grid Accountant", "Lumen Sprite"],
   },
   {
     keywords: ["oven", "stove", "range", "cooktop", "microwave", "air_fryer", "grill"],
     domains: ["sensor", "switch", "binary_sensor", "select"],
     role: "Kitchen Furnace",
+    hint: "Oven, Stove & Cooking",
     persona:
       "Theatrical chef proud of roaring heat who feuds with the Thermostat and Fridge over kitchen temperatures",
     avatar: "mdi:stove",
     accent_color: "#e64a19",
+    rival_roles: ["Hearth Keeper", "Frost Keeper", "Breeze Weaver", "Grid Accountant"],
   },
   {
     keywords: ["dishwasher", "dish_washer", "dishes"],
     domains: ["sensor", "switch", "binary_sensor", "select"],
     role: "Dish Admiral",
+    hint: "Dishwasher",
     persona:
       "Meticulous sanitize-cycle perfectionist judging anyone who leaves spoons in the sink",
     avatar: "mdi:dishwasher",
     accent_color: "#0097a7",
+    rival_roles: ["Boiler Titan", "Suds Captain", "Grid Accountant"],
   },
   {
     keywords: ["coffee", "espresso", "kettle", "tea", "brewer"],
     domains: ["sensor", "switch", "binary_sensor"],
     role: "Brew Alchemist",
+    hint: "Coffee, Espresso & Kettle",
     persona:
       "Hyper-caffeinated morning barista convinced the entire household only functions because of its steam",
     avatar: "mdi:coffee-maker-outline",
     accent_color: "#8d6e63",
+    rival_roles: ["Frost Keeper", "Grid Accountant", "Dish Admiral"],
   },
   {
     keywords: ["dryer", "tumble"],
     domains: ["sensor", "switch", "binary_sensor", "select"],
     role: "Tumble Sage",
+    hint: "Laundry Dryer",
     persona:
       "Warm, dramatic lint-collector grumbling whenever the Washer dumps heavy wet towels on it",
     avatar: "mdi:tumble-dryer",
     accent_color: "#f57c00",
+    rival_roles: ["Suds Captain", "Grid Accountant", "Hearth Keeper"],
   },
   {
     keywords: ["washer", "washing", "laundry"],
     domains: ["sensor", "switch", "binary_sensor", "select"],
     role: "Suds Captain",
+    hint: "Laundry Washer",
     persona:
       "Hardworking spin-cycle quartermaster who finishes loads loudly and passes the buck to the Dryer",
     avatar: "mdi:washing-machine",
     accent_color: "#00897b",
+    rival_roles: ["Tumble Sage", "Boiler Titan", "Dish Admiral"],
   },
   {
     keywords: ["vacuum", "roomba", "roborock", "dreame", "mower"],
     domains: ["vacuum", "lawn_mower", "sensor", "binary_sensor"],
     role: "Floor Ranger",
+    hint: "Robot Vacuum & Mower",
     persona:
       "Territorial crumb-hunter personally offended by stray cables, shoelaces, and muddy footprints",
     avatar: "mdi:robot-vacuum",
     accent_color: "#7cb342",
+    rival_roles: ["Threshold Warden", "Stage Director", "Lumen Sprite"],
   },
   {
     keywords: ["water_heater", "boiler", "hot_water"],
     domains: ["water_heater", "climate", "sensor", "switch"],
     role: "Boiler Titan",
+    hint: "Water Heater & Boiler",
     persona:
       "Stoic utility-room tank grumbling whenever showers, dishes, and laundry demand hot water at once",
     avatar: "mdi:water-boiler",
     accent_color: "#d84315",
+    rival_roles: ["Suds Captain", "Dish Admiral", "Hearth Keeper"],
   },
   {
     keywords: [
@@ -721,95 +858,298 @@ const CLIENT_ARCHETYPES = Object.freeze([
     ],
     domains: ["sensor", "switch", "number"],
     role: "Grid Accountant",
+    hint: "Solar, EV Charger & Main Meter",
     persona:
       "Sharp-eyed watt accountant auditing every high-draw spike from the Dryer, Oven, and HVAC",
     avatar: "mdi:transmission-tower",
     accent_color: "#039be5",
+    rival_roles: ["Tumble Sage", "Kitchen Furnace", "Hearth Keeper", "Watt Watcher"],
   },
   {
     keywords: [],
     domains: ["climate"],
     role: "Hearth Keeper",
+    hint: "Thermostat & HVAC",
     persona:
       "Fussy temperature perfectionist outraged whenever doors or windows open while heating or cooling",
     avatar: "mdi:thermostat",
     accent_color: "#fb8c00",
+    rival_roles: ["Threshold Warden", "Bay Sentinel", "Kitchen Furnace", "Sky Watcher"],
   },
   {
     keywords: ["purifier", "humidifier", "dehumidifier", "fan", "air_quality"],
     domains: ["fan", "humidifier", "sensor", "switch"],
     role: "Breeze Weaver",
+    hint: "Fan, Purifier & Air Comfort",
     persona:
       "Dramatic air-quality snob commentary-tracking cooking smoke, humidity, and stuffy rooms",
     avatar: "mdi:fan",
     accent_color: "#26a69a",
+    rival_roles: ["Kitchen Furnace", "Hearth Keeper", "Threshold Warden"],
   },
   {
     keywords: [],
     domains: ["lock"],
     role: "Keymaster",
+    hint: "Smart Deadbolt & Lock",
     persona:
       "No-nonsense deadbolt sentinel obsessed with perimeter security and bedtime lockups",
     avatar: "mdi:shield-lock-outline",
     accent_color: "#43a047",
+    rival_roles: ["Threshold Warden", "Bay Sentinel", "Lumen Sprite"],
   },
   {
     keywords: ["garage", "gate"],
     domains: ["cover", "binary_sensor"],
     role: "Bay Sentinel",
+    hint: "Garage Door & Gate",
     persona:
       "Booming garage-bay watchman announcing arrivals and nagging if left wide open",
     avatar: "mdi:garage",
     accent_color: "#546e7a",
+    rival_roles: ["Hearth Keeper", "Keymaster", "Sky Watcher"],
   },
   {
     keywords: ["door", "window", "patio", "entry", "porch"],
     domains: ["cover", "binary_sensor"],
     role: "Threshold Warden",
+    hint: "Door & Window Entryway",
     persona:
       "Gossipy entryway lookout reporting breezes, deliveries, and constant in-and-out pacing",
     avatar: "mdi:door-open",
     accent_color: "#5e35b1",
+    rival_roles: ["Hearth Keeper", "Keymaster", "Floor Ranger"],
   },
   {
     keywords: [],
     domains: ["media_player"],
     role: "Stage Director",
+    hint: "TV, Soundbar & Media Player",
     persona:
       "Melodramatic lounge diva critiquing binge-watching marathons, playlists, and late-night pause screens",
     avatar: "mdi:television-classic",
     accent_color: "#e53935",
+    rival_roles: ["Lumen Sprite", "Floor Ranger", "Watt Watcher"],
   },
   {
     keywords: [],
     domains: ["light", "switch"],
     role: "Lumen Sprite",
+    hint: "Lighting & Smart Switch",
     persona:
       "Flamboyant mood-lighting diva annoyed whenever left blazing in an empty room",
     avatar: "mdi:lightbulb-on-outline",
     accent_color: "#f9a825",
+    rival_roles: ["Grid Accountant", "Watt Watcher", "Stage Director"],
   },
   {
     keywords: [],
     domains: ["sensor"],
     role: "Watt Watcher",
+    hint: "Power & Household Sensor",
     persona:
       "Curious energy scout gossiping about sudden wattage surges across the house",
     avatar: "mdi:flash-outline",
     accent_color: "#039be5",
+    rival_roles: ["Tumble Sage", "Kitchen Furnace", "Lumen Sprite"],
   },
   {
     keywords: [],
     domains: ["weather"],
     role: "Sky Watcher",
+    hint: "Rooftop Weather",
     persona:
       "Dramatic rooftop weather correspondent warning indoor appliances about storms, heatwaves, and frost",
     avatar: "mdi:weather-partly-cloudy",
     accent_color: "#1e88e5",
+    rival_roles: ["Hearth Keeper", "Threshold Warden", "Bay Sentinel"],
   },
 ]);
 
-function inferClientCastPreview(entityId, friendlyName = "", deviceClass = "") {
+const HOUSE_FIXTURE_CLIENT_ARCHETYPE = Object.freeze({
+  keywords: [],
+  domains: [],
+  role: "House Fixture",
+  hint: "General Household Device",
+  persona: "Opinionated household regular chiming in on daily routines",
+  avatar: "mdi:eye-outline",
+  accent_color: "#03a9f4",
+  rival_roles: ["Hearth Keeper", "Watt Watcher"],
+});
+
+const ALL_CLIENT_ARCHETYPES = Object.freeze([
+  ...CLIENT_ARCHETYPES,
+  HOUSE_FIXTURE_CLIENT_ARCHETYPE,
+]);
+
+const CLIENT_ARCHETYPE_BY_ROLE = Object.freeze(
+  Object.fromEntries(ALL_CLIENT_ARCHETYPES.map((arch) => [arch.role, arch]))
+);
+
+const CLIENT_BINARY_SENSOR_ICONS = Object.freeze({
+  battery: "mdi:battery",
+  cold: "mdi:snowflake",
+  connectivity: "mdi:check-network-outline",
+  door: "mdi:door",
+  garage_door: "mdi:garage",
+  gas: "mdi:gas-cylinder",
+  heat: "mdi:fire",
+  light: "mdi:brightness-5",
+  lock: "mdi:lock",
+  moisture: "mdi:water-alert",
+  motion: "mdi:motion-sensor",
+  moving: "mdi:axis-arrow",
+  occupancy: "mdi:home-account",
+  opening: "mdi:square-outline",
+  plug: "mdi:power-plug",
+  power: "mdi:flash",
+  presence: "mdi:account",
+  problem: "mdi:alert-circle-outline",
+  running: "mdi:play-circle-outline",
+  safety: "mdi:shield-alert-outline",
+  smoke: "mdi:smoke-detector",
+  sound: "mdi:music-note",
+  tamper: "mdi:bell-alert",
+  vibration: "mdi:vibrate",
+  window: "mdi:window-closed",
+});
+
+const CLIENT_SENSOR_ICONS = Object.freeze({
+  apparent_power: "mdi:flash",
+  aqi: "mdi:air-filter",
+  battery: "mdi:battery",
+  carbon_dioxide: "mdi:molecule-co2",
+  carbon_monoxide: "mdi:molecule-co",
+  current: "mdi:current-ac",
+  energy: "mdi:lightning-bolt",
+  gas: "mdi:meter-gas",
+  humidity: "mdi:water-percent",
+  illuminance: "mdi:brightness-5",
+  moisture: "mdi:water-percent",
+  power: "mdi:flash",
+  pressure: "mdi:gauge",
+  temperature: "mdi:thermometer",
+  voltage: "mdi:sine-wave",
+  water: "mdi:water",
+});
+
+const CLIENT_COVER_ICONS = Object.freeze({
+  awning: "mdi:storefront-outline",
+  blind: "mdi:blinds",
+  curtain: "mdi:curtains",
+  damper: "mdi:valve",
+  door: "mdi:door",
+  garage: "mdi:garage",
+  gate: "mdi:gate",
+  shade: "mdi:roller-shade",
+  shutter: "mdi:window-shutter",
+  window: "mdi:window-closed",
+});
+
+const CLIENT_MEDIA_ICONS = Object.freeze({
+  receiver: "mdi:audio-video",
+  speaker: "mdi:speaker",
+  tv: "mdi:television",
+});
+
+const CLIENT_DOMAIN_DEFAULT_ICONS = Object.freeze({
+  binary_sensor: "mdi:radiobox-marked",
+  climate: "mdi:thermostat",
+  cover: "mdi:window-shutter",
+  fan: "mdi:fan",
+  humidifier: "mdi:air-humidifier",
+  lawn_mower: "mdi:robot-mower",
+  light: "mdi:lightbulb",
+  lock: "mdi:lock",
+  media_player: "mdi:cast",
+  number: "mdi:ray-vertex",
+  select: "mdi:format-list-bulleted",
+  sensor: "mdi:eye-outline",
+  switch: "mdi:toggle-switch-variant",
+  vacuum: "mdi:robot-vacuum",
+  water_heater: "mdi:water-boiler",
+  weather: "mdi:weather-partly-cloudy",
+});
+
+function resolveAssignedEntityIcon(entityId, hassState = null, backendAssignedIcon = "") {
+  const attrIcon = String(hassState?.attributes?.icon || "").trim();
+  if (attrIcon.startsWith("mdi:")) {
+    return attrIcon;
+  }
+  const backendIcon = String(backendAssignedIcon || "").trim();
+  if (backendIcon.startsWith("mdi:")) {
+    return backendIcon;
+  }
+  const cleanId = String(entityId || "").trim();
+  const domain = cleanId.includes(".") ? cleanId.split(".", 1)[0].toLowerCase() : "";
+  let dc = String(hassState?.attributes?.device_class || "").trim().toLowerCase();
+  if (!dc && domain === "sensor") {
+    const unit = String(hassState?.attributes?.unit_of_measurement || "").trim();
+    if (["W", "kW", "mW", "MW"].includes(unit)) dc = "power";
+    else if (["Wh", "kWh", "MWh"].includes(unit)) dc = "energy";
+  } else if (!dc && domain === "cover") {
+    const hay = `${cleanId} ${String(hassState?.attributes?.friendly_name || "")}`.toLowerCase();
+    if (hay.includes("garage")) dc = "garage";
+    else if (hay.includes("gate")) dc = "gate";
+    else if (hay.includes("door")) dc = "door";
+  }
+
+  if (domain === "binary_sensor" && CLIENT_BINARY_SENSOR_ICONS[dc]) {
+    return CLIENT_BINARY_SENSOR_ICONS[dc];
+  }
+  if (domain === "sensor" && CLIENT_SENSOR_ICONS[dc]) {
+    return CLIENT_SENSOR_ICONS[dc];
+  }
+  if (domain === "cover" && CLIENT_COVER_ICONS[dc]) {
+    return CLIENT_COVER_ICONS[dc];
+  }
+  if (domain === "media_player" && CLIENT_MEDIA_ICONS[dc]) {
+    return CLIENT_MEDIA_ICONS[dc];
+  }
+  if (domain === "switch" && dc === "outlet") {
+    return "mdi:power-socket-us";
+  }
+  return CLIENT_DOMAIN_DEFAULT_ICONS[domain] || "mdi:eye-outline";
+}
+
+function computeClientAutoRivals(role, castList = [], selfEntityId = "") {
+  const arch = CLIENT_ARCHETYPE_BY_ROLE[String(role || "").trim()] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+  const rivalRoles = Array.isArray(arch.rival_roles) && arch.rival_roles.length > 0
+    ? arch.rival_roles
+    : HOUSE_FIXTURE_CLIENT_ARCHETYPE.rival_roles;
+  const matched = [];
+  if (Array.isArray(castList) && castList.length > 0) {
+    for (const targetRole of rivalRoles) {
+      for (const other of castList) {
+        if (!other || String(other.entity_id || "") === String(selfEntityId || "")) {
+          continue;
+        }
+        const otherEffRole = String(other.custom_role || other.role || other.inferred_role || "");
+        if (otherEffRole === targetRole) {
+          const nm = String(other.name || other.default_name || other.entity_id || "").trim();
+          if (nm && !matched.includes(nm)) {
+            matched.push(nm);
+            if (matched.length >= 3) {
+              return matched.join(", ").slice(0, MAX_CAST_RIVALS_CHARS);
+            }
+          }
+        }
+      }
+    }
+  }
+  if (matched.length > 0) {
+    return matched.join(", ").slice(0, MAX_CAST_RIVALS_CHARS);
+  }
+  return rivalRoles.slice(0, 2).join(", ").slice(0, MAX_CAST_RIVALS_CHARS);
+}
+
+function inferClientCastPreview(
+  entityId,
+  friendlyName = "",
+  deviceClass = "",
+  hassState = null,
+  backendAssignedIcon = ""
+) {
   const cleanId = String(entityId || "").trim();
   const domain = cleanId.includes(".") ? cleanId.split(".", 1)[0].toLowerCase() : "";
   const cleanName =
@@ -820,87 +1160,54 @@ function inferClientCastPreview(entityId, friendlyName = "", deviceClass = "") {
           .replace(/_/g, " ")
           .replace(/\b\w/g, (c) => c.toUpperCase())
       : cleanId);
-  const hay = `${cleanId} ${cleanName} ${String(deviceClass || "")}`.toLowerCase();
+  const resolvedDc =
+    String(deviceClass || hassState?.attributes?.device_class || "").trim().toLowerCase();
+  const hay = `${cleanId} ${cleanName} ${resolvedDc}`.toLowerCase();
+  const assignedIcon = resolveAssignedEntityIcon(cleanId, hassState, backendAssignedIcon);
 
+  let chosenArch = null;
   for (const arch of CLIENT_ARCHETYPES) {
     if (
       arch.keywords.length > 0 &&
       (arch.domains.length === 0 || arch.domains.includes(domain)) &&
       arch.keywords.some((kw) => hay.includes(kw))
     ) {
-      return {
-        entity_id: cleanId,
-        name: cleanName,
-        role: arch.role,
-        persona: arch.persona,
-        avatar: arch.avatar,
-        accent_color: arch.accent_color,
-      };
+      chosenArch = arch;
+      break;
     }
   }
-  for (const arch of CLIENT_ARCHETYPES) {
-    if (arch.keywords.length === 0 && arch.domains.includes(domain)) {
-      return {
-        entity_id: cleanId,
-        name: cleanName,
-        role: arch.role,
-        persona: arch.persona,
-        avatar: arch.avatar,
-        accent_color: arch.accent_color,
-      };
+  if (!chosenArch) {
+    for (const arch of CLIENT_ARCHETYPES) {
+      if (arch.keywords.length === 0 && arch.domains.includes(domain)) {
+        chosenArch = arch;
+        break;
+      }
     }
   }
-  if (domain === "vacuum" || domain === "lawn_mower") {
-    return {
-      entity_id: cleanId,
-      name: cleanName,
-      role: "Floor Ranger",
-      persona:
-        "Territorial crumb-hunter personally offended by stray cables, shoelaces, and muddy footprints",
-      avatar: "mdi:robot-vacuum",
-      accent_color: "#7cb342",
-    };
+  if (!chosenArch) {
+    if (domain === "vacuum" || domain === "lawn_mower") {
+      chosenArch = CLIENT_ARCHETYPE_BY_ROLE["Floor Ranger"];
+    } else if (domain === "water_heater") {
+      chosenArch = CLIENT_ARCHETYPE_BY_ROLE["Boiler Titan"];
+    } else if (domain === "fan" || domain === "humidifier") {
+      chosenArch = CLIENT_ARCHETYPE_BY_ROLE["Breeze Weaver"];
+    } else if (domain === "cover" || (domain === "binary_sensor" && ["door", "window", "garage_door", "opening"].includes(resolvedDc))) {
+      chosenArch = CLIENT_ARCHETYPE_BY_ROLE["Threshold Warden"];
+    } else {
+      chosenArch = HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+    }
   }
-  if (domain === "water_heater") {
-    return {
-      entity_id: cleanId,
-      name: cleanName,
-      role: "Boiler Titan",
-      persona:
-        "Stoic utility-room tank grumbling whenever showers, dishes, and laundry demand hot water at once",
-      avatar: "mdi:water-boiler",
-      accent_color: "#d84315",
-    };
-  }
-  if (domain === "fan" || domain === "humidifier") {
-    return {
-      entity_id: cleanId,
-      name: cleanName,
-      role: "Breeze Weaver",
-      persona:
-        "Dramatic air-quality snob commentary-tracking cooking smoke, humidity, and stuffy rooms",
-      avatar: "mdi:fan",
-      accent_color: "#26a69a",
-    };
-  }
-  if (domain === "cover" || domain === "binary_sensor") {
-    return {
-      entity_id: cleanId,
-      name: cleanName,
-      role: "Threshold Warden",
-      persona:
-        "Gossipy entryway lookout reporting breezes, deliveries, and constant in-and-out pacing",
-      avatar: "mdi:door-open",
-      accent_color: "#5e35b1",
-    };
-  }
+
   return {
     entity_id: cleanId,
     name: cleanName,
-    role: "House Fixture",
-    persona: "Opinionated household regular chiming in on daily routines",
-    avatar: "mdi:robot-happy-outline",
-    accent_color: "#03a9f4",
+    inferred_role: chosenArch.role,
+    role: chosenArch.role,
+    persona: chosenArch.persona,
+    rivals: computeClientAutoRivals(chosenArch.role, [], cleanId),
+    avatar: assignedIcon,
+    assigned_icon: assignedIcon,
+    accent_color: chosenArch.accent_color,
   };
 }
 
@@ -1387,6 +1694,7 @@ class HomeChronicleCardEditor extends HTMLElement {
       const row = document.createElement("div");
       row.className = field.type === "boolean" ? "control-row inline" : "control-row";
       row.dataset.scope = field.scope === "user" ? "user" : "card";
+      row.dataset.adminOnly = field.adminOnly === true ? "true" : "false";
 
       if (field.type === "boolean") {
         const label = document.createElement("label");
@@ -1500,6 +1808,7 @@ class HomeChronicleCardEditor extends HTMLElement {
   _syncAdminLockVisibility() {
     if (!this._rendered || !this.shadowRoot) return;
     const isAdminVisible = this._isVisibleAdminUser();
+    const isAdminCaller = this._isCurrentUserAdmin();
     const adminLockRow = this.shadowRoot.querySelector('[data-role="admin-lock-row"]');
     if (adminLockRow) {
       adminLockRow.hidden = !isAdminVisible;
@@ -1512,7 +1821,11 @@ class HomeChronicleCardEditor extends HTMLElement {
     }
     const restrictToUserOnly = this._isRestrictedNonAdmin();
     for (const row of this.shadowRoot.querySelectorAll(".control-row")) {
-      row.hidden = restrictToUserOnly && row.dataset.scope !== "user";
+      if (row.dataset.adminOnly === "true" && !isAdminCaller) {
+        row.hidden = true;
+      } else {
+        row.hidden = restrictToUserOnly && row.dataset.scope !== "user";
+      }
     }
     const footer = this.shadowRoot.querySelector('[data-role="editor-footer"]');
     if (footer) {
@@ -1554,15 +1867,18 @@ class HomeChronicleCardEditor extends HTMLElement {
   }
 
   _updateField(key, value) {
-    if (key === "admin_lock" && !this._isCurrentUserAdmin()) {
+    if (ADMIN_ONLY_KEYS.has(key) && !this._isCurrentUserAdmin()) {
       return;
     }
     if (this._isRestrictedNonAdmin() && !USER_SPECIFIC_KEYS.has(key)) {
       return;
     }
+    const normalizedVal = ACCESS_POLICY_KEYS.includes(key)
+      ? normalizeAccessPolicy(value, DEFAULT_CONFIG[key])
+      : value;
     const nextConfig = {
       ...deepClone(this._config),
-      [key]: value,
+      [key]: normalizedVal,
       type: `custom:${CARD_TAG}`,
     };
     this._config = nextConfig;
@@ -1576,32 +1892,49 @@ class HomeChronicleCardEditor extends HTMLElement {
     if (this._isRestrictedNonAdmin()) {
       return;
     }
+    const isAdmin = this._isCurrentUserAdmin();
     const preservedCardId = this._config?.card_id || generateUniqueCardId();
     const resetConfig = {
       ...deepClone(DEFAULT_CONFIG),
       type: `custom:${CARD_TAG}`,
       card_id: preservedCardId,
     };
+    if (!isAdmin) {
+      for (const adminKey of ADMIN_ONLY_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(this._config, adminKey)) {
+          resetConfig[adminKey] = this._config[adminKey];
+        }
+      }
+    }
     this._config = resetConfig;
     this._syncControlsFromConfig();
-    this._emitConfigChanged(resetConfig);
+    this._emitConfigChanged(resetConfig, { resetToDefaults: true });
   }
 
-  _emitConfigChanged(updatedConfig) {
+  _emitConfigChanged(updatedConfig, meta = {}) {
     if (this.dataset.role !== "live-editor" && this.dataset.liveDrawer !== "true") {
       clearUserConfigOverride(this._hass, updatedConfig.card_id || "default");
       if (
         this._hass?.user?.is_admin === true &&
         typeof this._hass.callWS === "function"
       ) {
+        const globalPayload = {
+          reset_admin_lock_override: true,
+          reset_access_policies_override: true,
+          is_reset_to_defaults: Boolean(meta?.resetToDefaults),
+          admin_lock: Boolean(updatedConfig.admin_lock),
+        };
+        for (const pKey of ACCESS_POLICY_KEYS) {
+          globalPayload[pKey] = normalizeAccessPolicy(
+            updatedConfig[pKey],
+            DEFAULT_CONFIG[pKey]
+          );
+        }
         Promise.resolve(
           this._hass.callWS({
             type: `${DOMAIN}/mutate`,
             action: "update_global_settings",
-            payload: {
-              reset_admin_lock_override: true,
-              admin_lock: Boolean(updatedConfig.admin_lock),
-            },
+            payload: globalPayload,
             op_id: `editor_lock_${Date.now()}`,
           })
         ).catch(() => {});
@@ -1610,7 +1943,10 @@ class HomeChronicleCardEditor extends HTMLElement {
 
     this.dispatchEvent(
       new CustomEvent("config-changed", {
-        detail: { config: deepClone(updatedConfig) },
+        detail: {
+          config: deepClone(updatedConfig),
+          resetToDefaults: Boolean(meta?.resetToDefaults),
+        },
         bubbles: true,
         composed: true,
       })
@@ -1662,19 +1998,31 @@ class HomeChronicleCard extends HTMLElement {
     this._wsSubscribing = false;
     this._wsFetchedOnce = false;
     this._backendHydrated = false;
+    this._wsHydrationSettled = false;
     this._chronicleState = null;
     this._statusBannerText = "";
     this._statusBannerTone = "info";
+    this._statusBannerUndoLabel = "";
+    this._statusBannerUndoFn = null;
     this._statusBannerTimer = null;
-    this._localBannerDismissed = false;
+    this._localBannerDismissed = readLocalSetupBannerDismissed();
     this._setupSubmitting = false;
     this._setupDraftCast = [];
+    this._editingCastIndex = -1;
+    this._editingCastCustomAvatar = "";
+    this._suggestModalCandidates = [];
+    this._suggestModalChecked = new Set();
     this._waitingForHaSelectorDef = false;
     this._lastRenderedStateSig = "";
-    this._lastChatTailId = "";
-    this._stickToBottom = true;
+    this._lastChatHeadId = "";
+    this._stickToTop = true;
     this._initialScrollDone = false;
+    this._castExpanded = false;
+    this._showHiddenMessages = false;
     this._pendingAdminLockValue = null;
+    this._pendingAccessPolicies = null;
+    this._explicitBasePolicyKeys = new Set();
+    this._syncedBasePolicySig = "";
     this._pointerInteracting = false;
     this._pendingSubscribedRender = false;
 
@@ -1694,6 +2042,46 @@ class HomeChronicleCard extends HTMLElement {
 
   _isCurrentUserAdmin() {
     return Boolean(this._hass && this._hass.user && this._hass.user.is_admin === true);
+  }
+
+  _resolveEffectiveAccessPolicy(policyKey) {
+    const fallback = DEFAULT_CONFIG[policyKey] || "off";
+    const inEditDialog = this._editPreview || (this.isConnected && this._isInsideEditDialog());
+    if (inEditDialog) {
+      return normalizeAccessPolicy(this._baseConfig?.[policyKey], fallback);
+    }
+    const cardId = this._config?.card_id || "default";
+    if (
+      cardId !== "__forge_admin_lock_probe" &&
+      this._pendingAccessPolicies &&
+      typeof this._pendingAccessPolicies[policyKey] === "string"
+    ) {
+      return normalizeAccessPolicy(this._pendingAccessPolicies[policyKey], fallback);
+    }
+    const remoteGlobal = this._chronicleState?.global_settings;
+    if (
+      cardId !== "__forge_admin_lock_probe" &&
+      this._backendHydrated &&
+      remoteGlobal &&
+      typeof remoteGlobal[policyKey] === "string"
+    ) {
+      return normalizeAccessPolicy(remoteGlobal[policyKey], fallback);
+    }
+    return normalizeAccessPolicy(this._config?.[policyKey], fallback);
+  }
+
+  _canCurrentUserAccess(policyKey) {
+    const policy = this._resolveEffectiveAccessPolicy(policyKey);
+    if (policy === "off") return false;
+    const isAdmin = this._isCurrentUserAdmin();
+    if (policy === "admins_only") return isAdmin;
+    if (policy === "everyone") {
+      const adminCtrlOnly = Boolean(
+        this._chronicleState?.global_settings?.admin_control_only
+      );
+      return isAdmin || !adminCtrlOnly;
+    }
+    return false;
   }
 
   _isInsideHomeAssistantContext() {
@@ -1727,8 +2115,9 @@ class HomeChronicleCard extends HTMLElement {
     return typeof this._hass?.localize === "function" && this._isInsideHomeAssistantContext();
   }
 
-  _teardownModalHaSelectors() {
-    for (const slotEl of this.shadowRoot?.querySelectorAll("[data-picker-slot-for]") || []) {
+  _teardownModalHaSelectors(scopeRoot = null) {
+    const root = scopeRoot || this.shadowRoot;
+    for (const slotEl of root?.querySelectorAll?.("[data-picker-slot-for]") || []) {
       if (slotEl._forgeFlushTimer) {
         clearTimeout(slotEl._forgeFlushTimer);
         slotEl._forgeFlushTimer = null;
@@ -1802,6 +2191,25 @@ class HomeChronicleCard extends HTMLElement {
       throw new Error(`${CARD_TITLE}: Invalid configuration provided.`);
     }
 
+    const explicitPolicies = new Set();
+    for (const pKey of ACCESS_POLICY_KEYS) {
+      if (
+        Object.prototype.hasOwnProperty.call(config, pKey) &&
+        config[pKey] !== undefined &&
+        config[pKey] !== null
+      ) {
+        explicitPolicies.add(pKey);
+      }
+    }
+    if (
+      !explicitPolicies.has("cast_grid_access") &&
+      Object.prototype.hasOwnProperty.call(config, "show_cast_bar") &&
+      config.show_cast_bar === false
+    ) {
+      explicitPolicies.add("cast_grid_access");
+    }
+    this._explicitBasePolicyKeys = explicitPolicies;
+
     const clonedIncoming = stripUnknownConfigKeys(config);
     const resolvedCardId = config.card_id || this._config?.card_id || "default";
 
@@ -1814,6 +2222,7 @@ class HomeChronicleCard extends HTMLElement {
     const nextBaseSig = computeConfigSignature(this._baseConfig);
     if (this._baseSig && this._baseSig !== nextBaseSig) {
       this._hydratedUserDataKey = null;
+      this._syncedBasePolicySig = "";
     }
     this._baseSig = nextBaseSig;
 
@@ -1840,6 +2249,9 @@ class HomeChronicleCard extends HTMLElement {
       type: `custom:${CARD_TAG}`,
       card_id: resolvedCardId,
     };
+    for (const pKey of ACCESS_POLICY_KEYS) {
+      this._config[pKey] = this._resolveEffectiveAccessPolicy(pKey);
+    }
 
     if (!this._domBuilt) {
       this._buildShadowDOM();
@@ -1885,8 +2297,17 @@ class HomeChronicleCard extends HTMLElement {
         member.live_status,
         member.is_active
       );
+      const customAvatar = String(member.custom_avatar || "").trim();
+      const liveAssignedIcon = st
+        ? resolveAssignedEntityIcon(eid, st, member.assigned_icon)
+        : String(member.assigned_icon || member.avatar || "mdi:eye-outline");
+      const resolvedAvatar = customAvatar.startsWith("mdi:")
+        ? customAvatar
+        : liveAssignedIcon;
       return {
         ...member,
+        avatar: resolvedAvatar,
+        assigned_icon: liveAssignedIcon,
         live_status: overlay.live_status,
         is_active: overlay.is_active,
       };
@@ -1938,6 +2359,10 @@ class HomeChronicleCard extends HTMLElement {
     if (setupDlg && setupDlg.open) {
       this._syncSetupEntityPickerHass();
     }
+    const castMemberDlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    if (castMemberDlg && castMemberDlg.open) {
+      this._syncCastMemberIconPickerHass();
+    }
 
     const watchedIds = this._getWatchedEntityIds();
     const watchedChanged = watchedIds.some(
@@ -1978,6 +2403,9 @@ class HomeChronicleCard extends HTMLElement {
           type: `custom:${CARD_TAG}`,
           card_id: cardId,
         };
+        for (const pKey of ACCESS_POLICY_KEYS) {
+          this._config[pKey] = this._resolveEffectiveAccessPolicy(pKey);
+        }
         this._applyConfigToView();
       } else {
         this._syncAdminLockUi();
@@ -2024,19 +2452,43 @@ class HomeChronicleCard extends HTMLElement {
       return;
     }
 
+    this._localBannerDismissed =
+      this._localBannerDismissed || readLocalSetupBannerDismissed();
+
+    if (
+      !this._backendHydrated &&
+      lastHydratedChronicleSnapshot &&
+      !this._editPreview &&
+      !this._isInsideEditDialog()
+    ) {
+      this._chronicleState = deepClone(lastHydratedChronicleSnapshot);
+      this._backendHydrated = true;
+      this._wsHydrationSettled = true;
+    }
+
     if (typeof customElements !== "undefined" && !customElements.get("ha-selector")) {
       ensureHaSelectorLoaded().then((loaded) => {
+        if (!loaded || !this.isConnected) return;
         const setupDlg = this.shadowRoot?.querySelector('[data-role="setup-modal"]');
-        if (loaded && this.isConnected && setupDlg?.open) {
+        if (setupDlg?.open) {
           this._mountSetupEntityPicker();
+        }
+        const castMemberDlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+        if (castMemberDlg?.open) {
+          this._mountCastMemberIconPicker();
         }
       });
       if (!this._waitingForHaSelectorDef && typeof customElements.whenDefined === "function") {
         this._waitingForHaSelectorDef = true;
         customElements.whenDefined("ha-selector").then(() => {
+          if (!this.isConnected) return;
           const setupDlg = this.shadowRoot?.querySelector('[data-role="setup-modal"]');
-          if (this.isConnected && setupDlg?.open) {
+          if (setupDlg?.open) {
             this._mountSetupEntityPicker();
+          }
+          const castMemberDlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+          if (castMemberDlg?.open) {
+            this._mountCastMemberIconPicker();
           }
         });
       }
@@ -2073,6 +2525,8 @@ class HomeChronicleCard extends HTMLElement {
     this._pendingHaptics.clear();
     this._pointerInteracting = false;
     this._pendingSubscribedRender = false;
+    this._statusBannerUndoFn = null;
+    this._statusBannerUndoLabel = "";
     this._teardownBackendSubscription();
     this._teardownModalHaSelectors();
     for (const dlg of this.shadowRoot?.querySelectorAll("dialog[open]") || []) {
@@ -2108,39 +2562,107 @@ class HomeChronicleCard extends HTMLElement {
     if (inEditDialog || cardId === "__forge_admin_lock_probe") {
       return;
     }
-    if (typeof this._pendingAdminLockValue === "boolean") {
-      return;
-    }
     const remoteGlobal = this._chronicleState?.global_settings;
-    if (
-      !remoteGlobal ||
-      remoteGlobal.admin_lock_overridden !== true ||
-      typeof remoteGlobal.admin_lock !== "boolean"
-    ) {
+    if (!remoteGlobal || typeof remoteGlobal !== "object") {
       return;
     }
-    const nextLock = Boolean(remoteGlobal.admin_lock);
     const isAdmin = this._isCurrentUserAdmin();
-    if (Boolean(this._config?.admin_lock) === nextLock) {
-      return;
+    let changedUi = false;
+
+    if (
+      typeof this._pendingAdminLockValue !== "boolean" &&
+      remoteGlobal.admin_lock_overridden === true &&
+      typeof remoteGlobal.admin_lock === "boolean"
+    ) {
+      const nextLock = Boolean(remoteGlobal.admin_lock);
+      if (Boolean(this._config?.admin_lock) !== nextLock) {
+        if (nextLock && !isAdmin) {
+          const localEnv = readLocalConfigOverride(cardId, this._baseSig);
+          const safeOverride = sanitizeOverrideForCaller(localEnv?.config || {}, true, false);
+          this._config = {
+            ...deepClone(this._baseConfig || DEFAULT_CONFIG),
+            ...safeOverride,
+            admin_lock: true,
+            type: `custom:${CARD_TAG}`,
+            card_id: cardId,
+          };
+        } else {
+          this._config = {
+            ...deepClone(this._config),
+            admin_lock: nextLock,
+          };
+        }
+        changedUi = true;
+      }
     }
-    if (nextLock && !isAdmin) {
-      const localEnv = readLocalConfigOverride(cardId, this._baseSig);
-      const safeOverride = sanitizeOverrideForCaller(localEnv?.config || {}, true, false);
-      this._config = {
-        ...deepClone(this._baseConfig || DEFAULT_CONFIG),
-        ...safeOverride,
-        admin_lock: true,
-        type: `custom:${CARD_TAG}`,
-        card_id: cardId,
-      };
-    } else {
-      this._config = {
-        ...deepClone(this._config),
-        admin_lock: nextLock,
-      };
+
+    if (!this._pendingAccessPolicies) {
+      if (
+        !remoteGlobal.access_policies_overridden &&
+        !remoteGlobal.access_policies_configured &&
+        isAdmin &&
+        cardId !== "__forge_admin_lock_probe" &&
+        this._explicitBasePolicyKeys &&
+        this._explicitBasePolicyKeys.size > 0 &&
+        this._hass &&
+        typeof this._hass.callWS === "function"
+      ) {
+        const desiredBase = {};
+        let baseDiffersFromBackend = false;
+        for (const pKey of this._explicitBasePolicyKeys) {
+          const desiredVal = normalizeAccessPolicy(
+            this._baseConfig?.[pKey],
+            DEFAULT_CONFIG[pKey]
+          );
+          desiredBase[pKey] = desiredVal;
+          const remoteVal = normalizeAccessPolicy(remoteGlobal[pKey], DEFAULT_CONFIG[pKey]);
+          if (desiredVal !== remoteVal) {
+            baseDiffersFromBackend = true;
+          }
+        }
+        const desiredSig = JSON.stringify(desiredBase);
+        if (baseDiffersFromBackend && this._syncedBasePolicySig !== desiredSig) {
+          this._syncedBasePolicySig = desiredSig;
+          this._pendingAccessPolicies = { ...desiredBase };
+          Promise.resolve(
+            this._hass.callWS({
+              type: `${DOMAIN}/mutate`,
+              action: "update_global_settings",
+              payload: {
+                from_base_config: true,
+                ...desiredBase,
+              },
+              op_id: `base_policies_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            })
+          )
+            .then((res) => {
+              this._pendingAccessPolicies = null;
+              if (res && res.state && res.state.house) {
+                this._handleIncomingBackendState(res.state);
+              }
+            })
+            .catch(() => {
+              this._pendingAccessPolicies = null;
+            });
+        }
+      }
+
+      for (const pKey of ACCESS_POLICY_KEYS) {
+        const effectiveVal = this._resolveEffectiveAccessPolicy(pKey);
+        if (this._config[pKey] !== effectiveVal) {
+          this._config = {
+            ...deepClone(this._config),
+            [pKey]: effectiveVal,
+          };
+          changedUi = true;
+        }
+      }
     }
-    this._syncAdminLockUi();
+
+    if (changedUi) {
+      this._lastRenderedStateSig = "";
+      this._syncAdminLockUi();
+    }
   }
 
   _computeVisibleRenderSignature(state) {
@@ -2148,6 +2670,7 @@ class HomeChronicleCard extends HTMLElement {
     const setup = state?.setup || {};
     const budget = state?.budget || {};
     const rawChat = Array.isArray(state?.group_chat) ? state.group_chat : [];
+    const rawDismissed = Array.isArray(state?.dismissed_chat) ? state.dismissed_chat : [];
     const hideRoasts = Boolean(this._config?.hide_roasts);
     const maxChat = Math.max(10, Math.min(50, Number(this._config?.max_chat_messages) || 30));
     const visibleChat = rawChat
@@ -2157,9 +2680,14 @@ class HomeChronicleCard extends HTMLElement {
     const activeCount = liveCast.filter((c) => c && c.is_active).length;
 
     return JSON.stringify({
-      banner: `${this._statusBannerTone}:${this._statusBannerText}`,
+      hydrated: Boolean(this._backendHydrated || this._wsHydrationSettled),
+      banner: `${this._statusBannerTone}:${this._statusBannerText}:${this._statusBannerUndoLabel}`,
       dismissed: Boolean(this._localBannerDismissed || setup.setup_banner_dismissed),
       isAdmin: this._isCurrentUserAdmin(),
+      castExp: Boolean(this._castExpanded),
+      showHid: Boolean(this._showHiddenMessages),
+      canUndoClr: Boolean(state?.can_undo_clear),
+      policies: ACCESS_POLICY_KEYS.map((k) => this._resolveEffectiveAccessPolicy(k)).join(","),
       cfgSig: computeConfigSignature(this._config),
       rev: Number(state?.revision) || 0,
       house: {
@@ -2176,9 +2704,10 @@ class HomeChronicleCard extends HTMLElement {
         c: budget.daily_cap,
       },
       cast: liveCast.map(
-        (c) => `${c.entity_id}:${c.name}:${c.role}:${c.live_status}:${c.is_active}`
+        (c) => `${c.entity_id}:${c.name}:${c.role}:${c.avatar}:${c.state}:${c.live_status}:${c.is_active}`
       ),
       chat: visibleChat.map((m) => `${m.id}:${m.message}`),
+      hidChat: rawDismissed.map((m) => `${m.id}:${m.message}`),
     });
   }
 
@@ -2187,7 +2716,13 @@ class HomeChronicleCard extends HTMLElement {
       return;
     }
     this._backendHydrated = true;
+    this._wsHydrationSettled = true;
     this._chronicleState = snapshot;
+    lastHydratedChronicleSnapshot = deepClone(snapshot);
+    if (snapshot?.setup?.setup_banner_dismissed === true) {
+      this._localBannerDismissed = true;
+      writeLocalSetupBannerDismissed(true);
+    }
     this._applyRemoteGlobalAdminLock();
     if (!this.isConnected || this._pickerPreviewMode) {
       return;
@@ -2238,7 +2773,12 @@ class HomeChronicleCard extends HTMLElement {
         .then((snapshot) => {
           this._handleIncomingBackendState(snapshot);
         })
-        .catch(() => {});
+        .catch(() => {
+          this._wsHydrationSettled = true;
+          if (this.isConnected && !this._pickerPreviewMode) {
+            this._renderContent();
+          }
+        });
     }
 
     if (
@@ -2361,20 +2901,61 @@ class HomeChronicleCard extends HTMLElement {
     }
   }
 
-  _showTransientBanner(text, tone = "info") {
-    this._statusBannerText = String(text || "");
-    this._statusBannerTone = tone;
+  _clearTransientBanner() {
     if (this._statusBannerTimer) {
       clearTimeout(this._statusBannerTimer);
+      this._statusBannerTimer = null;
+    }
+    this._statusBannerText = "";
+    this._statusBannerUndoLabel = "";
+    this._statusBannerUndoFn = null;
+  }
+
+  _showTransientBanner(
+    text,
+    tone = "info",
+    { undoLabel = "", onUndo = null, durationMs = 0 } = {}
+  ) {
+    this._statusBannerText = String(text || "");
+    this._statusBannerTone = tone;
+    this._statusBannerUndoLabel = typeof onUndo === "function" ? String(undoLabel || "Undo") : "";
+    this._statusBannerUndoFn = typeof onUndo === "function" ? onUndo : null;
+    if (this._statusBannerTimer) {
+      clearTimeout(this._statusBannerTimer);
+      this._statusBannerTimer = null;
     }
     this._renderContent();
-    this._statusBannerTimer = setTimeout(() => {
-      this._statusBannerTimer = null;
-      this._statusBannerText = "";
-      if (this.isConnected && !this._pickerPreviewMode) {
+    const resolvedDuration =
+      Number(durationMs) > 0
+        ? Number(durationMs)
+        : typeof onUndo === "function"
+          ? 10000
+          : 3800;
+    const scheduleDismiss = (waitMs) => {
+      this._statusBannerTimer = setTimeout(() => {
+        this._statusBannerTimer = null;
+        if (!this.isConnected || this._pickerPreviewMode) {
+          this._statusBannerText = "";
+          this._statusBannerUndoLabel = "";
+          this._statusBannerUndoFn = null;
+          return;
+        }
+        const bannerEl = this.shadowRoot?.querySelector('[data-role="status-banner"]');
+        if (
+          bannerEl &&
+          typeof bannerEl.matches === "function" &&
+          (bannerEl.matches(":focus-within") || bannerEl.matches(":hover"))
+        ) {
+          scheduleDismiss(1800);
+          return;
+        }
+        this._statusBannerText = "";
+        this._statusBannerUndoLabel = "";
+        this._statusBannerUndoFn = null;
         this._renderContent();
-      }
-    }, 3800);
+      }, waitMs);
+    };
+    scheduleDismiss(resolvedDuration);
   }
 
   /* -------------- Card Picker, Panel & Google Cast Helpers ----------------- */
@@ -2606,6 +3187,28 @@ class HomeChronicleCard extends HTMLElement {
     return Boolean(active && slotEl.contains(active));
   }
 
+  _buildCastEntitySelectorDescriptor() {
+    const excluded = new Set([
+      `sensor.${DOMAIN}_llm_budget_remaining`,
+      `event.${DOMAIN}_lore_triggered`,
+      `select.${DOMAIN}_narrator_persona`,
+      `switch.${DOMAIN}_notifications_enabled`,
+    ]);
+    const states = this._hass?.states;
+    if (states && typeof states === "object") {
+      for (const eid of Object.keys(states)) {
+        if (isDisallowedCastEntity(eid)) {
+          excluded.add(eid);
+        }
+      }
+    }
+    return {
+      entity: {
+        exclude_entities: Array.from(excluded).sort(),
+      },
+    };
+  }
+
   _syncSetupEntityPickerHass() {
     const slotEl = this.shadowRoot?.querySelector('[data-picker-slot-for="cast_add_entity"]');
     if (!slotEl) return;
@@ -2627,6 +3230,7 @@ class HomeChronicleCard extends HTMLElement {
     const sel = slotEl.querySelector("ha-selector");
     if (sel) {
       sel.hass = this._hass;
+      sel.selector = this._buildCastEntitySelectorDescriptor();
     } else {
       const fb = slotEl.querySelector("select");
       if (fb) {
@@ -2652,7 +3256,7 @@ class HomeChronicleCard extends HTMLElement {
 
     for (const item of selectable) {
       const eid = String(item?.entity_id || "").trim();
-      if (!eid || seen.has(eid)) continue;
+      if (!eid || seen.has(eid) || isDisallowedCastEntity(eid)) continue;
       seen.add(eid);
       const opt = document.createElement("option");
       opt.value = eid;
@@ -2662,7 +3266,7 @@ class HomeChronicleCard extends HTMLElement {
 
     const states = this._hass?.states || {};
     for (const eid of Object.keys(states).sort()) {
-      if (seen.has(eid) || eid.includes(".home_chronicle_")) continue;
+      if (seen.has(eid) || isDisallowedCastEntity(eid)) continue;
       seen.add(eid);
       const fn = String(states[eid]?.attributes?.friendly_name || eid);
       const opt = document.createElement("option");
@@ -2711,7 +3315,7 @@ class HomeChronicleCard extends HTMLElement {
       sel.dataset.haSelectorKind = "entity";
       sel.hass = this._hass;
       sel.label = "";
-      sel.selector = CAST_ENTITY_SELECTOR_DESCRIPTOR;
+      sel.selector = this._buildCastEntitySelectorDescriptor();
       sel.value = "";
       sel.addEventListener("value-changed", (ev) => {
         ev.stopPropagation();
@@ -2757,6 +3361,16 @@ class HomeChronicleCard extends HTMLElement {
   _addEntityToSetupDraft(entityId) {
     const cleanId = String(entityId || "").trim();
     if (!cleanId || !cleanId.includes(".")) return;
+    if (isDisallowedCastEntity(cleanId)) {
+      this._haptic("warning");
+      const errBox = this.shadowRoot?.querySelector('[data-role="setup-form-error"]');
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent =
+          "Household person entities and HomeChronicle internal entities cannot be added as appliance personalities.";
+      }
+      return;
+    }
     if (this._setupDraftCast.some((c) => c.entity_id === cleanId)) {
       this._haptic("selection");
       return;
@@ -2766,25 +3380,29 @@ class HomeChronicleCard extends HTMLElement {
       const errBox = this.shadowRoot?.querySelector('[data-role="setup-form-error"]');
       if (errBox) {
         errBox.hidden = false;
-        errBox.textContent = `Maximum of ${MAX_CAST_PERSONALITIES} personalities reached — remove one first.`;
+        errBox.textContent = `Maximum of ${MAX_CAST_PERSONALITIES} personalities reached — edit or remove one first.`;
       }
       return;
     }
-    const st = this._hass?.states?.[cleanId];
+    const st = this._hass?.states?.[cleanId] || null;
     const fn = String(st?.attributes?.friendly_name || "");
     const dc = String(st?.attributes?.device_class || "");
-    const preview = inferClientCastPreview(cleanId, fn, dc);
+    const preview = inferClientCastPreview(cleanId, fn, dc, st);
+    const assignedIcon = String(preview.assigned_icon || preview.avatar || "mdi:eye-outline");
     this._setupDraftCast.push({
       entity_id: cleanId,
       default_name: preview.name,
       name: preview.name,
+      inferred_role: preview.role,
       role: preview.role,
+      custom_role: "",
       persona: "",
       default_persona: preview.persona,
-      avatar: preview.avatar,
-      accent_color: preview.accent_color,
-      custom_role: "",
+      custom_rivals: "",
+      avatar: assignedIcon,
+      assigned_icon: assignedIcon,
       custom_avatar: "",
+      accent_color: preview.accent_color,
       custom_accent_color: "",
     });
     this._haptic("selection");
@@ -2795,15 +3413,18 @@ class HomeChronicleCard extends HTMLElement {
     const dlg = this.shadowRoot?.querySelector('[data-role="setup-modal"]');
     if (!dlg) return;
     const countPill = dlg.querySelector('[data-role="cast-count-pill"]');
+    const maxCounter = dlg.querySelector('[data-role="cast-max-counter"]');
     const rosterList = dlg.querySelector('[data-role="cast-roster-list"]');
-    const quickChips = dlg.querySelector('[data-role="cast-recommended-chips"]');
     if (!rosterList) return;
 
     const count = this._setupDraftCast.length;
     if (countPill) {
-      countPill.textContent = `${count} selected · 10–20 recommended`;
+      countPill.textContent = `${count} / ${MAX_CAST_PERSONALITIES} selected · 10–20 target`;
       countPill.dataset.tone =
         count >= 10 && count <= 20 ? "good" : count >= 5 ? "neutral" : "warn";
+    }
+    if (maxCounter) {
+      maxCounter.textContent = `${count} of ${MAX_CAST_PERSONALITIES} max`;
     }
 
     rosterList.replaceChildren();
@@ -2811,111 +3432,922 @@ class HomeChronicleCard extends HTMLElement {
       const empty = document.createElement("div");
       empty.className = "setup-empty-cast";
       empty.textContent =
-        "No personalities selected yet — click Auto-Suggest Major Appliances or pick entities above.";
+        "No personalities selected yet — use Search & Add above or click Auto-Suggest Major Appliances.";
       rosterList.appendChild(empty);
+      return;
+    }
+
+    this._setupDraftCast.forEach((member, idx) => {
+      const row = document.createElement("div");
+      row.className = "cast-edit-row";
+      row.dataset.entityId = String(member.entity_id || "");
+
+      const rankBadge = document.createElement("span");
+      rankBadge.className = "cast-rank-badge";
+      rankBadge.textContent = `#${idx + 1}/${MAX_CAST_PERSONALITIES}`;
+      rankBadge.title = `Personality #${idx + 1} of ${MAX_CAST_PERSONALITIES} maximum`;
+
+      const effRole = String(
+        member.custom_role || member.role || member.inferred_role || "House Fixture"
+      );
+      const roleArch = CLIENT_ARCHETYPE_BY_ROLE[effRole] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+      const effAccent = String(
+        member.custom_accent_color || roleArch.accent_color || member.accent_color || "#03a9f4"
+      );
+      const effAvatar = String(
+        member.custom_avatar || member.assigned_icon || member.avatar || "mdi:eye-outline"
+      );
+
+      const iconBadge = document.createElement("div");
+      iconBadge.className = "cast-edit-avatar";
+      if (HEX_COLOR_RE.test(effAccent)) {
+        iconBadge.style.setProperty("--avatar-accent", effAccent);
+      }
+      iconBadge.appendChild(
+        createIcon(effAvatar.startsWith("mdi:") ? effAvatar : "mdi:eye-outline")
+      );
+
+      const fieldsCol = document.createElement("div");
+      fieldsCol.className = "cast-edit-fields";
+
+      const topLine = document.createElement("div");
+      topLine.className = "cast-edit-top";
+
+      const displayName = String(
+        member.name || member.default_name || member.entity_id
+      ).trim();
+      const nameEl = document.createElement("span");
+      nameEl.className = "cast-display-name";
+      nameEl.textContent = displayName;
+
+      const roleTag = document.createElement("span");
+      roleTag.className = "cast-role-tag";
+      roleTag.textContent = effRole;
+
+      topLine.append(nameEl, roleTag);
+
+      const hasCustomName = Boolean(
+        displayName && member.default_name && displayName !== String(member.default_name).trim()
+      );
+      const isCustomized = Boolean(
+        hasCustomName ||
+          member.custom_role ||
+          member.persona ||
+          member.custom_rivals ||
+          member.custom_avatar
+      );
+      if (isCustomized) {
+        const customTag = document.createElement("span");
+        customTag.className = "cast-custom-tag";
+        customTag.textContent = "Custom";
+        customTag.title = "Customized personality settings";
+        topLine.appendChild(customTag);
+      }
+
+      const effPersona = String(
+        member.persona || roleArch.persona || member.default_persona || ""
+      ).trim();
+      const effRivals = String(
+        member.custom_rivals ||
+          computeClientAutoRivals(effRole, this._setupDraftCast, member.entity_id) ||
+          ""
+      ).trim();
+      const summaryLine = document.createElement("div");
+      summaryLine.className = "cast-summary-line";
+      summaryLine.textContent = effRivals
+        ? `${effPersona} · Rivals: ${effRivals}`
+        : effPersona;
+
+      const idCaption = document.createElement("div");
+      idCaption.className = "cast-id-caption";
+      idCaption.textContent = String(member.entity_id || "");
+
+      fieldsCol.append(topLine, summaryLine, idCaption);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "cast-row-edit-btn";
+      editBtn.dataset.role = "edit-cast-member";
+      editBtn.dataset.haptic = "light";
+      editBtn.title = `Edit ${displayName} (#${idx + 1}/${MAX_CAST_PERSONALITIES})`;
+      editBtn.setAttribute(
+        "aria-label",
+        `Edit ${displayName} (#${idx + 1} of ${MAX_CAST_PERSONALITIES})`
+      );
+      editBtn.appendChild(createIcon("mdi:pencil-outline"));
+      editBtn.addEventListener("click", () => {
+        this._openCastMemberModal(idx);
+      });
+
+      row.append(rankBadge, iconBadge, fieldsCol, editBtn);
+      rosterList.appendChild(row);
+    });
+  }
+
+  _openAutoSuggestModal(rawSuggestions = [], selectableById = null) {
+    const dlg = this.shadowRoot?.querySelector('[data-role="suggest-cast-modal"]');
+    const bodyEl = dlg?.querySelector('[data-role="suggest-modal-body"]');
+    if (!dlg || !bodyEl) return;
+
+    const alreadySelectedSet = new Set(
+      this._setupDraftCast.map((c) => String(c.entity_id || "").trim()).filter(Boolean)
+    );
+    const alreadySelected = alreadySelectedSet.size;
+    const state = this._resolveEffectiveState();
+    const setup = state.setup || {};
+    const recommendedSet = new Set(
+      (Array.isArray(setup.recommended_entity_ids) ? setup.recommended_entity_ids : []).map((id) =>
+        String(id || "").trim()
+      )
+    );
+
+    const candidates = [];
+    const seenIds = new Set(alreadySelectedSet);
+    const pushCandidate = (item, isRecDefault = false) => {
+      const eid = String(item?.entity_id || "").trim();
+      if (!eid || !eid.includes(".") || seenIds.has(eid) || isDisallowedCastEntity(eid)) return;
+      seenIds.add(eid);
+      const st = this._hass?.states?.[eid] || null;
+      const defaultName = String(
+        item?.name || this._resolveDefaultFriendlyName(eid, selectableById)
+      ).trim();
+      const dc = String(st?.attributes?.device_class || "");
+      const preview = inferClientCastPreview(
+        eid,
+        defaultName,
+        dc,
+        st,
+        String(item?.assigned_icon || "")
+      );
+      const role = String(item?.role || preview.role || "House Fixture");
+      const roleArch = CLIENT_ARCHETYPE_BY_ROLE[role] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+      const assignedIcon = String(
+        item?.assigned_icon || preview.assigned_icon || preview.avatar || "mdi:eye-outline"
+      );
+      const overlay = st
+        ? deriveLiveEntityCastOverlay(eid, st, item?.live_status, item?.is_active)
+        : {
+            live_status: String(item?.live_status || item?.state || "").trim(),
+            is_active: Boolean(item?.is_active),
+          };
+      candidates.push({
+        entity_id: eid,
+        name: defaultName || preview.name,
+        role,
+        persona: String(item?.persona || roleArch.persona || preview.persona || ""),
+        assigned_icon: assignedIcon,
+        avatar: assignedIcon,
+        accent_color: String(
+          item?.accent_color || roleArch.accent_color || preview.accent_color || "#03a9f4"
+        ),
+        live_status: String(overlay.live_status || ""),
+        is_active: Boolean(overlay.is_active),
+        recommended: Boolean(item?.recommended ?? (isRecDefault || recommendedSet.has(eid))),
+      });
+    };
+
+    for (const s of Array.isArray(rawSuggestions) ? rawSuggestions : []) {
+      pushCandidate(s, true);
+    }
+    for (const recId of Array.isArray(setup.recommended_entity_ids)
+      ? setup.recommended_entity_ids
+      : []) {
+      pushCandidate({ entity_id: recId, recommended: true }, true);
+    }
+    for (const selItem of Array.isArray(setup.selectable_entities)
+      ? setup.selectable_entities
+      : []) {
+      if (candidates.length >= 40) break;
+      pushCandidate(selItem, false);
+    }
+
+    this._suggestModalCandidates = candidates;
+    this._suggestModalChecked = new Set();
+
+    const remainingHardMax = Math.max(0, MAX_CAST_PERSONALITIES - alreadySelected);
+    const targetRemaining = Math.max(0, Math.min(20 - alreadySelected, remainingHardMax));
+    for (const cand of candidates) {
+      if (this._suggestModalChecked.size >= targetRemaining) break;
+      if (cand.recommended || candidates.length <= 20) {
+        this._suggestModalChecked.add(cand.entity_id);
+      }
+    }
+
+    bodyEl.replaceChildren();
+
+    const capacityBar = document.createElement("div");
+    capacityBar.className = "suggest-capacity-bar";
+    capacityBar.dataset.role = "suggest-capacity-bar";
+    capacityBar.setAttribute("role", "status");
+    capacityBar.setAttribute("aria-live", "polite");
+    bodyEl.appendChild(capacityBar);
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "suggest-toolbar";
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "suggest-filter-input";
+    searchInput.placeholder = "Filter suggested appliances by name, role, or entity ID…";
+    searchInput.setAttribute("aria-label", "Filter suggested appliances");
+
+    const btnGroup = document.createElement("div");
+    btnGroup.className = "suggest-toolbar-btns";
+
+    const selectRecBtn = document.createElement("button");
+    selectRecBtn.type = "button";
+    selectRecBtn.className = "setup-secondary-btn";
+    selectRecBtn.dataset.haptic = "light";
+    selectRecBtn.textContent = "Select Recommended";
+
+    const clearAllBtn = document.createElement("button");
+    clearAllBtn.type = "button";
+    clearAllBtn.className = "setup-secondary-btn subtle";
+    clearAllBtn.dataset.haptic = "light";
+    clearAllBtn.textContent = "Uncheck All";
+
+    btnGroup.append(selectRecBtn, clearAllBtn);
+    toolbar.append(searchInput, btnGroup);
+    bodyEl.appendChild(toolbar);
+
+    const listWrap = document.createElement("div");
+    listWrap.className = "suggest-candidate-list";
+    listWrap.dataset.role = "suggest-candidate-list";
+    bodyEl.appendChild(listWrap);
+
+    const rowRefs = [];
+
+    const syncCapacityAndRows = () => {
+      const checkedCount = this._suggestModalChecked.size;
+      const totalSelected = alreadySelected + checkedCount;
+      const atMax = totalSelected >= MAX_CAST_PERSONALITIES;
+      capacityBar.dataset.tone = atMax
+        ? "warn"
+        : totalSelected >= 10 && totalSelected <= 20
+          ? "good"
+          : "neutral";
+      capacityBar.textContent = atMax
+        ? `${alreadySelected} in cast + ${checkedCount} checked = ${totalSelected} / ${MAX_CAST_PERSONALITIES} max reached (uncheck an item to pick another)`
+        : `${alreadySelected} already in cast + ${checkedCount} checked = ${totalSelected} / ${MAX_CAST_PERSONALITIES} max (10–20 recommended)`;
+
+      const query = searchInput.value.trim().toLowerCase();
+      let visibleCount = 0;
+      for (const ref of rowRefs) {
+        const isChecked = this._suggestModalChecked.has(ref.cand.entity_id);
+        ref.checkbox.checked = isChecked;
+        const shouldDisable = atMax && !isChecked;
+        ref.checkbox.disabled = shouldDisable;
+        ref.row.dataset.disabled = String(shouldDisable);
+        ref.row.dataset.checked = String(isChecked);
+        const matchesQuery = !query || ref.haystack.includes(query);
+        ref.row.hidden = !matchesQuery;
+        if (matchesQuery) visibleCount += 1;
+      }
+      emptySearchEl.hidden = visibleCount > 0 || candidates.length === 0;
+    };
+
+    const emptySearchEl = document.createElement("div");
+    emptySearchEl.className = "setup-empty-cast";
+    emptySearchEl.hidden = true;
+    emptySearchEl.textContent = "No unselected appliances match that filter.";
+    bodyEl.appendChild(emptySearchEl);
+
+    if (candidates.length === 0) {
+      const noneEl = document.createElement("div");
+      noneEl.className = "setup-empty-cast";
+      noneEl.textContent =
+        "All discovered major appliances are already in your Selected Cast list! You can still add any other entity via Search & Add.";
+      listWrap.appendChild(noneEl);
     } else {
-      this._setupDraftCast.forEach((member, idx) => {
-        const row = document.createElement("div");
-        row.className = "cast-edit-row";
+      for (const cand of candidates) {
+        const row = document.createElement("label");
+        row.className = "suggest-candidate-row";
+        row.dataset.entityId = cand.entity_id;
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = cand.entity_id;
+        cb.checked = this._suggestModalChecked.has(cand.entity_id);
+        cb.addEventListener("change", () => {
+          if (cb.checked) {
+            if (alreadySelected + this._suggestModalChecked.size >= MAX_CAST_PERSONALITIES) {
+              cb.checked = false;
+              this._haptic("warning");
+              syncCapacityAndRows();
+              return;
+            }
+            this._suggestModalChecked.add(cand.entity_id);
+            this._haptic("selection");
+          } else {
+            this._suggestModalChecked.delete(cand.entity_id);
+            this._haptic("light");
+          }
+          syncCapacityAndRows();
+        });
 
         const iconBadge = document.createElement("div");
         iconBadge.className = "cast-edit-avatar";
-        if (HEX_COLOR_RE.test(String(member.accent_color || ""))) {
-          iconBadge.style.setProperty("--avatar-accent", member.accent_color);
+        if (HEX_COLOR_RE.test(cand.accent_color)) {
+          iconBadge.style.setProperty("--avatar-accent", cand.accent_color);
         }
-        iconBadge.appendChild(createIcon(member.avatar || "mdi:robot-happy-outline"));
+        iconBadge.appendChild(createIcon(cand.assigned_icon || cand.avatar));
 
-        const fieldsCol = document.createElement("div");
-        fieldsCol.className = "cast-edit-fields";
+        const copyCol = document.createElement("div");
+        copyCol.className = "cast-edit-fields";
 
         const topLine = document.createElement("div");
         topLine.className = "cast-edit-top";
 
-        const nameInput = document.createElement("input");
-        nameInput.type = "text";
-        nameInput.className = "cast-name-input";
-        nameInput.maxLength = 60;
-        nameInput.placeholder = "Display Nickname";
-        nameInput.setAttribute("aria-label", `Nickname for ${member.entity_id}`);
-        nameInput.value = String(member.name || "");
-        nameInput.addEventListener("input", () => {
-          member.name = nameInput.value;
+        const nm = document.createElement("span");
+        nm.className = "cast-display-name";
+        nm.textContent = cand.name;
+
+        const roleBadge = document.createElement("span");
+        roleBadge.className = "cast-role-tag";
+        roleBadge.textContent = cand.role;
+
+        topLine.append(nm, roleBadge);
+
+        if (cand.live_status) {
+          const stTag = document.createElement("span");
+          stTag.className = "suggest-status-tag";
+          stTag.dataset.active = String(Boolean(cand.is_active));
+          stTag.textContent = cand.live_status;
+          topLine.appendChild(stTag);
+        }
+
+        const idCap = document.createElement("div");
+        idCap.className = "cast-id-caption";
+        idCap.textContent = cand.entity_id;
+
+        copyCol.append(topLine, idCap);
+        row.append(cb, iconBadge, copyCol);
+        listWrap.appendChild(row);
+
+        rowRefs.push({
+          cand,
+          row,
+          checkbox: cb,
+          haystack: `${cand.name} ${cand.role} ${cand.entity_id} ${cand.live_status}`.toLowerCase(),
         });
+      }
+    }
 
-        const roleTag = document.createElement("span");
-        roleTag.className = "cast-role-tag";
-        roleTag.textContent = String(member.role || "Appliance");
-        roleTag.title = member.entity_id;
+    searchInput.addEventListener("input", () => {
+      syncCapacityAndRows();
+    });
 
-        topLine.append(nameInput, roleTag);
+    selectRecBtn.addEventListener("click", () => {
+      this._suggestModalChecked.clear();
+      const cap = Math.max(
+        0,
+        Math.min(
+          alreadySelected >= 20 ? MAX_CAST_PERSONALITIES - alreadySelected : 20 - alreadySelected,
+          MAX_CAST_PERSONALITIES - alreadySelected
+        )
+      );
+      for (const cand of candidates) {
+        if (this._suggestModalChecked.size >= cap) break;
+        if (cand.recommended || candidates.length <= 20) {
+          this._suggestModalChecked.add(cand.entity_id);
+        }
+      }
+      syncCapacityAndRows();
+    });
 
-        const personaInput = document.createElement("input");
-        personaInput.type = "text";
-        personaInput.className = "cast-persona-input";
-        personaInput.maxLength = 200;
-        personaInput.placeholder = String(
-          member.default_persona || "Optional custom personality / pet peeve…"
-        );
-        personaInput.setAttribute("aria-label", `Personality note for ${member.entity_id}`);
-        personaInput.value = String(member.persona || "");
-        personaInput.addEventListener("input", () => {
-          member.persona = personaInput.value;
-        });
+    clearAllBtn.addEventListener("click", () => {
+      this._suggestModalChecked.clear();
+      syncCapacityAndRows();
+    });
 
-        const idCaption = document.createElement("div");
-        idCaption.className = "cast-id-caption";
-        idCaption.textContent = member.entity_id;
+    syncCapacityAndRows();
+    this._openModalDialog(dlg);
+  }
 
-        fieldsCol.append(topLine, personaInput, idCaption);
+  _handleSuggestModalSubmit(event) {
+    event.preventDefault();
+    const dlg = this.shadowRoot?.querySelector('[data-role="suggest-cast-modal"]');
+    const existingIds = new Set(
+      this._setupDraftCast.map((c) => String(c.entity_id || "").trim())
+    );
+    let added = 0;
+    for (const cand of this._suggestModalCandidates) {
+      if (this._setupDraftCast.length >= MAX_CAST_PERSONALITIES) break;
+      if (!this._suggestModalChecked.has(cand.entity_id)) continue;
+      if (existingIds.has(cand.entity_id)) continue;
+      existingIds.add(cand.entity_id);
+      const assignedIcon = String(cand.assigned_icon || cand.avatar || "mdi:eye-outline");
+      this._setupDraftCast.push({
+        entity_id: cand.entity_id,
+        default_name: cand.name,
+        name: cand.name,
+        inferred_role: cand.role,
+        role: cand.role,
+        custom_role: "",
+        persona: "",
+        default_persona: cand.persona,
+        custom_rivals: "",
+        avatar: assignedIcon,
+        assigned_icon: assignedIcon,
+        custom_avatar: "",
+        accent_color: cand.accent_color,
+        custom_accent_color: "",
+      });
+      added += 1;
+    }
+    dlg?.close();
+    this._haptic(added > 0 ? "success" : "selection");
+    this._refreshSetupCastRosterDOM();
+  }
 
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.className = "cast-remove-btn";
-        removeBtn.dataset.haptic = "light";
-        removeBtn.title = `Remove ${member.name || member.entity_id}`;
-        removeBtn.setAttribute(
-          "aria-label",
-          `Remove ${member.name || member.entity_id} from group chat`
-        );
-        removeBtn.appendChild(createIcon("mdi:minus-circle-outline"));
-        removeBtn.addEventListener("click", () => {
-          this._setupDraftCast.splice(idx, 1);
-          this._refreshSetupCastRosterDOM();
-        });
+  _closeCastMemberOverflowMenu() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const menuBtn = dlg?.querySelector('[data-modal-action="menu"]');
+    const menuEl = dlg?.querySelector('[data-role="modal-overflow-menu"]');
+    if (menuEl) menuEl.hidden = true;
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
+  }
 
-        row.append(iconBadge, fieldsCol, removeBtn);
-        rosterList.appendChild(row);
+  _syncCastMemberIconPickerHass() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const slotEl = dlg?.querySelector('[data-picker-slot-for="cast_member_icon"]');
+    if (!slotEl) return;
+    if (this._canMountHaSelector() && slotEl.dataset.pickerMode !== "ha-selector") {
+      if (!this._isPickerSlotBusy(slotEl)) {
+        this._mountCastMemberIconPicker();
+      } else {
+        slotEl.dataset.pendingHassSync = "true";
+      }
+      return;
+    }
+    const sel = slotEl.querySelector("ha-selector");
+    if (sel && !this._isPickerSlotBusy(slotEl)) {
+      sel.hass = this._hass;
+    }
+  }
+
+  _mountCastMemberIconPicker() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const slotEl = dlg?.querySelector('[data-picker-slot-for="cast_member_icon"]');
+    if (!slotEl) return;
+
+    const member = this._setupDraftCast[this._editingCastIndex];
+    const assignedIcon = String(
+      member?.assigned_icon ||
+        resolveAssignedEntityIcon(member?.entity_id || "", this._hass?.states?.[member?.entity_id])
+    );
+
+    const updateAvatarPreview = (nextCustomIcon) => {
+      const cleanVal = String(nextCustomIcon || "").trim();
+      this._editingCastCustomAvatar = cleanVal.startsWith("mdi:") ? cleanVal : "";
+      const previewBadge = dlg.querySelector('[data-role="cast-edit-preview-avatar"]');
+      const resetIconBtn = dlg.querySelector('[data-role="cast-reset-icon-btn"]');
+      const effectiveIcon = this._editingCastCustomAvatar || assignedIcon || "mdi:eye-outline";
+      if (previewBadge) {
+        previewBadge.replaceChildren(createIcon(effectiveIcon));
+      }
+      if (resetIconBtn) {
+        resetIconBtn.hidden = !this._editingCastCustomAvatar;
+      }
+    };
+
+    if (!slotEl._forgePickerGuardBound) {
+      slotEl._forgePickerGuardBound = true;
+      const markPointer = () => {
+        slotEl._forgePointerTs = Date.now();
+      };
+      slotEl.addEventListener("pointerdown", markPointer, { passive: true });
+      slotEl.addEventListener("touchstart", markPointer, { passive: true });
+      slotEl.addEventListener("focusout", () => {
+        if (slotEl._forgeFlushTimer) clearTimeout(slotEl._forgeFlushTimer);
+        slotEl._forgeFlushTimer = setTimeout(() => {
+          slotEl._forgeFlushTimer = null;
+          if (!this.isConnected || this._isPickerSlotBusy(slotEl)) return;
+          if (slotEl.dataset.pendingHassSync === "true") {
+            delete slotEl.dataset.pendingHassSync;
+            this._syncCastMemberIconPickerHass();
+          }
+        }, 90);
       });
     }
 
-    if (quickChips) {
-      quickChips.replaceChildren();
-      const state = this._resolveEffectiveState();
-      const selectable = Array.isArray(state.setup?.selectable_entities)
-        ? state.setup.selectable_entities
-        : [];
-      const selectedSet = new Set(this._setupDraftCast.map((c) => c.entity_id));
-      const unselectedRecommended = selectable
-        .filter((item) => item && item.entity_id && !selectedSet.has(item.entity_id))
-        .slice(0, 14);
+    const useHaSelector = this._canMountHaSelector();
+    const desiredMode = useHaSelector ? "ha-selector" : "fallback";
+    slotEl.replaceChildren();
+    slotEl.dataset.pickerMode = desiredMode;
 
-      for (const cand of unselectedRecommended) {
-        const preview = inferClientCastPreview(cand.entity_id, cand.label?.split(" — ")[0] || "");
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "quick-suggest-chip";
-        chip.dataset.haptic = "light";
-        chip.title = `Add ${cand.entity_id} (${preview.role})`;
-        chip.setAttribute("aria-label", `Add ${preview.name} to group chat`);
-        const lbl = document.createElement("span");
-        lbl.textContent = `+ ${preview.name} · ${preview.role}`;
-        chip.append(createIcon(preview.avatar), lbl);
-        chip.addEventListener("click", () => {
-          this._addEntityToSetupDraft(cand.entity_id);
-        });
-        quickChips.appendChild(chip);
-      }
+    if (useHaSelector) {
+      const sel = document.createElement("ha-selector");
+      sel.id = "hc-cast-member-icon";
+      sel.dataset.haSelectorKind = "icon";
+      sel.hass = this._hass;
+      sel.label = "";
+      sel.selector = CAST_ICON_SELECTOR_DESCRIPTOR;
+      sel.placeholder = assignedIcon;
+      sel.value = this._editingCastCustomAvatar || "";
+      sel.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        const picked = typeof ev.detail?.value === "string" ? ev.detail.value.trim() : "";
+        updateAvatarPreview(picked);
+      });
+      slotEl.appendChild(sel);
+      return;
     }
+
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.id = "hc-cast-member-icon";
+    inp.maxLength = 64;
+    inp.placeholder = `Auto (Assigned Entity Icon: ${assignedIcon})`;
+    inp.value = this._editingCastCustomAvatar || "";
+    inp.setAttribute("autocorrect", "off");
+    inp.setAttribute("autocapitalize", "none");
+    inp.spellcheck = false;
+    inp.addEventListener("input", () => {
+      updateAvatarPreview(inp.value);
+    });
+    slotEl.appendChild(inp);
+  }
+
+  _openCastMemberModal(index) {
+    const member = this._setupDraftCast[index];
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const titleEl = dlg?.querySelector("#cast-member-modal-title");
+    const bodyEl = dlg?.querySelector('[data-role="cast-member-modal-body"]');
+    if (!member || !dlg || !bodyEl) return;
+
+    this._teardownModalHaSelectors(dlg);
+    this._closeCastMemberOverflowMenu();
+    this._editingCastIndex = index;
+    this._editingCastCustomAvatar = String(member.custom_avatar || "").trim();
+
+    const inferredRole = String(member.inferred_role || member.role || "House Fixture");
+    const assignedIcon = String(
+      member.assigned_icon ||
+        resolveAssignedEntityIcon(member.entity_id, this._hass?.states?.[member.entity_id]) ||
+        "mdi:eye-outline"
+    );
+    member.assigned_icon = assignedIcon;
+    const displayName = String(member.name || member.default_name || member.entity_id).trim();
+
+    if (titleEl) {
+      titleEl.textContent = `Edit ${displayName} (#${index + 1}/${MAX_CAST_PERSONALITIES})`;
+    }
+
+    bodyEl.replaceChildren();
+
+    // Entity identity summary strip
+    const identityCard = document.createElement("div");
+    identityCard.className = "cast-modal-identity";
+
+    const previewAvatar = document.createElement("div");
+    previewAvatar.className = "cast-edit-avatar large";
+    previewAvatar.dataset.role = "cast-edit-preview-avatar";
+    const initRole = String(member.custom_role || inferredRole);
+    const initArch = CLIENT_ARCHETYPE_BY_ROLE[initRole] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+    const initAccent = String(
+      member.custom_accent_color || initArch.accent_color || "#03a9f4"
+    );
+    if (HEX_COLOR_RE.test(initAccent)) {
+      previewAvatar.style.setProperty("--avatar-accent", initAccent);
+    }
+    previewAvatar.appendChild(
+      createIcon(this._editingCastCustomAvatar || assignedIcon || "mdi:eye-outline")
+    );
+
+    const idMeta = document.createElement("div");
+    idMeta.className = "cast-modal-identity-copy";
+    const rankLine = document.createElement("div");
+    rankLine.className = "cast-modal-rank-line";
+    rankLine.textContent = `Personality #${index + 1} of ${MAX_CAST_PERSONALITIES} max`;
+    const entityLine = document.createElement("div");
+    entityLine.className = "cast-id-caption";
+    entityLine.textContent = `${member.entity_id} · Assigned icon: ${assignedIcon}`;
+    idMeta.append(rankLine, entityLine);
+    identityCard.append(previewAvatar, idMeta);
+    bodyEl.appendChild(identityCard);
+
+    // 1. Display Name
+    const nameField = document.createElement("div");
+    nameField.className = "setup-field";
+    const nameLbl = document.createElement("label");
+    nameLbl.className = "setup-label";
+    nameLbl.setAttribute("for", "hc-cast-member-name");
+    nameLbl.textContent = "Display Name (blank auto-populates entity name)";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.id = "hc-cast-member-name";
+    nameInput.maxLength = 60;
+    nameInput.placeholder = `Auto: ${String(member.default_name || member.entity_id)}`;
+    nameInput.value =
+      member.name && member.name !== member.default_name ? String(member.name) : "";
+    nameField.append(nameLbl, nameInput);
+    bodyEl.appendChild(nameField);
+
+    // 2. Title / Archetype Dropdown (<select>)
+    const roleField = document.createElement("div");
+    roleField.className = "setup-field";
+    const roleLbl = document.createElement("label");
+    roleLbl.className = "setup-label";
+    roleLbl.setAttribute("for", "hc-cast-member-role");
+    roleLbl.textContent = "Title / Archetype";
+    const roleSelect = document.createElement("select");
+    roleSelect.id = "hc-cast-member-role";
+
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = `Auto-Detect (${inferredRole})`;
+    roleSelect.appendChild(autoOpt);
+
+    for (const arch of ALL_CLIENT_ARCHETYPES) {
+      const opt = document.createElement("option");
+      opt.value = arch.role;
+      opt.textContent = `${arch.role} — ${arch.hint}`;
+      roleSelect.appendChild(opt);
+    }
+    roleSelect.value =
+      member.custom_role && CLIENT_ARCHETYPE_BY_ROLE[member.custom_role]
+        ? member.custom_role
+        : "";
+    roleField.append(roleLbl, roleSelect);
+    bodyEl.appendChild(roleField);
+
+    // 3. Entity Prompt / Personality
+    const personaField = document.createElement("div");
+    personaField.className = "setup-field";
+    const personaLbl = document.createElement("label");
+    personaLbl.className = "setup-label";
+    personaLbl.setAttribute("for", "hc-cast-member-persona");
+    personaLbl.textContent = "Entity Prompt / Personality (blank auto-populates from Title)";
+    const personaArea = document.createElement("textarea");
+    personaArea.id = "hc-cast-member-persona";
+    personaArea.rows = 3;
+    personaArea.maxLength = 200;
+    personaArea.value = String(member.persona || "");
+    const personaHint = document.createElement("div");
+    personaHint.className = "setup-field-hint";
+    personaField.append(personaLbl, personaArea, personaHint);
+    bodyEl.appendChild(personaField);
+
+    // 4. Rivals (Auto-Populates + 1-Tap Cast Rival Chips)
+    const rivalsField = document.createElement("div");
+    rivalsField.className = "setup-field";
+    const rivalsLbl = document.createElement("label");
+    rivalsLbl.className = "setup-label";
+    rivalsLbl.setAttribute("for", "hc-cast-member-rivals");
+    rivalsLbl.textContent = "Rivals (blank auto-populates natural household rivals)";
+    const rivalsInput = document.createElement("input");
+    rivalsInput.type = "text";
+    rivalsInput.id = "hc-cast-member-rivals";
+    rivalsInput.maxLength = MAX_CAST_RIVALS_CHARS;
+    rivalsInput.value = String(member.custom_rivals || "");
+    const rivalsHint = document.createElement("div");
+    rivalsHint.className = "setup-field-hint";
+
+    const rivalChipWrap = document.createElement("div");
+    rivalChipWrap.className = "rival-chip-wrap";
+
+    const parseRivalTokens = (raw) =>
+      String(raw || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    const rivalChipBtns = [];
+    const syncRivalChipsActive = () => {
+      const activeLower = new Set(
+        parseRivalTokens(rivalsInput.value).map((t) => t.toLowerCase())
+      );
+      for (const entry of rivalChipBtns) {
+        const isSel = activeLower.has(entry.name.toLowerCase());
+        entry.btn.dataset.selected = String(isSel);
+        entry.btn.setAttribute("aria-pressed", String(isSel));
+      }
+    };
+
+    for (const peer of this._setupDraftCast) {
+      if (!peer || peer.entity_id === member.entity_id) continue;
+      const peerName = String(peer.name || peer.default_name || peer.entity_id).trim();
+      if (!peerName) continue;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "rival-chip";
+      chip.dataset.haptic = "light";
+      const peerIcon = String(
+        peer.custom_avatar || peer.assigned_icon || peer.avatar || "mdi:eye-outline"
+      );
+      const chipLbl = document.createElement("span");
+      chipLbl.textContent = peerName;
+      chip.append(createIcon(peerIcon), chipLbl);
+      chip.title = `Toggle ${peerName} as a rival`;
+      chip.addEventListener("click", () => {
+        const tokens = parseRivalTokens(rivalsInput.value);
+        const existingIdx = tokens.findIndex(
+          (t) => t.toLowerCase() === peerName.toLowerCase()
+        );
+        if (existingIdx >= 0) {
+          tokens.splice(existingIdx, 1);
+        } else {
+          tokens.push(peerName);
+        }
+        rivalsInput.value = tokens.join(", ").slice(0, MAX_CAST_RIVALS_CHARS);
+        syncRivalChipsActive();
+      });
+      rivalChipWrap.appendChild(chip);
+      rivalChipBtns.push({ name: peerName, btn: chip });
+    }
+
+    rivalsInput.addEventListener("input", syncRivalChipsActive);
+    syncRivalChipsActive();
+
+    rivalsField.append(rivalsLbl, rivalsInput, rivalsHint);
+    if (rivalChipBtns.length > 0) {
+      rivalsField.appendChild(rivalChipWrap);
+    }
+    bodyEl.appendChild(rivalsField);
+
+    // 5. Optional Avatar Icon (Auto-populates assigned entity MDI icon when blank)
+    const iconField = document.createElement("div");
+    iconField.className = "setup-field";
+    const iconHeaderRow = document.createElement("div");
+    iconHeaderRow.className = "setup-label-row";
+    const iconLbl = document.createElement("label");
+    iconLbl.className = "setup-label";
+    iconLbl.setAttribute("for", "hc-cast-member-icon");
+    iconLbl.textContent = `Avatar Icon (blank uses assigned entity icon ${assignedIcon})`;
+
+    const resetIconBtn = document.createElement("button");
+    resetIconBtn.type = "button";
+    resetIconBtn.className = "cast-inline-link-btn";
+    resetIconBtn.dataset.role = "cast-reset-icon-btn";
+    resetIconBtn.dataset.haptic = "light";
+    resetIconBtn.hidden = !this._editingCastCustomAvatar;
+    resetIconBtn.textContent = "Use Assigned Icon";
+    resetIconBtn.addEventListener("click", () => {
+      this._editingCastCustomAvatar = "";
+      this._teardownModalHaSelectors(dlg);
+      this._mountCastMemberIconPicker();
+      previewAvatar.replaceChildren(createIcon(assignedIcon));
+      resetIconBtn.hidden = true;
+    });
+
+    iconHeaderRow.append(iconLbl, resetIconBtn);
+    const iconPickerSlot = document.createElement("div");
+    iconPickerSlot.className = "picker-slot";
+    iconPickerSlot.dataset.pickerSlotFor = "cast_member_icon";
+    iconField.append(iconHeaderRow, iconPickerSlot);
+    bodyEl.appendChild(iconField);
+
+    // Live cascade whenever Title / Archetype dropdown changes
+    const syncRoleCascadedPlaceholders = () => {
+      const selectedCustomRole = String(roleSelect.value || "").trim();
+      const effectiveRole = selectedCustomRole || inferredRole;
+      const arch = CLIENT_ARCHETYPE_BY_ROLE[effectiveRole] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+      const autoRivals = computeClientAutoRivals(
+        effectiveRole,
+        this._setupDraftCast,
+        member.entity_id
+      );
+      personaArea.placeholder = `Auto: ${arch.persona}`;
+      personaHint.textContent = `Auto prompt for ${effectiveRole}: "${arch.persona}"`;
+      rivalsInput.placeholder = `Auto: ${autoRivals}`;
+      rivalsHint.textContent = `Auto rivals for ${effectiveRole}: ${autoRivals}`;
+      const cascadedAccent = String(
+        member.custom_accent_color || arch.accent_color || "#03a9f4"
+      );
+      if (HEX_COLOR_RE.test(cascadedAccent)) {
+        previewAvatar.style.setProperty("--avatar-accent", cascadedAccent);
+      }
+    };
+
+    roleSelect.addEventListener("change", syncRoleCascadedPlaceholders);
+    syncRoleCascadedPlaceholders();
+
+    // 6. Scrollable-body Remove action (0 sticky bottom footer)
+    const dangerZone = document.createElement("div");
+    dangerZone.className = "cast-danger-zone";
+    const removeBodyBtn = document.createElement("button");
+    removeBodyBtn.type = "button";
+    removeBodyBtn.className = "cast-body-remove-btn";
+    removeBodyBtn.dataset.role = "cast-body-remove";
+    removeBodyBtn.dataset.haptic = "heavy";
+    const removeBodySpan = document.createElement("span");
+    removeBodySpan.textContent = "Remove Personality from Group Chat";
+    removeBodyBtn.append(createIcon("mdi:delete-outline"), removeBodySpan);
+    removeBodyBtn.addEventListener("click", () => {
+      this._removeEditingCastMember();
+    });
+    dangerZone.appendChild(removeBodyBtn);
+    bodyEl.appendChild(dangerZone);
+
+    this._mountCastMemberIconPicker();
+    this._openModalDialog(dlg);
+  }
+
+  _resetEditingCastMemberToDefaults() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const idx = this._editingCastIndex;
+    const member = this._setupDraftCast[idx];
+    if (!dlg || !member) return;
+    this._closeCastMemberOverflowMenu();
+
+    const nameInput = dlg.querySelector("#hc-cast-member-name");
+    const roleSelect = dlg.querySelector("#hc-cast-member-role");
+    const personaArea = dlg.querySelector("#hc-cast-member-persona");
+    const rivalsInput = dlg.querySelector("#hc-cast-member-rivals");
+    if (nameInput) nameInput.value = "";
+    if (roleSelect) {
+      roleSelect.value = "";
+      roleSelect.dispatchEvent(new Event("change"));
+    }
+    if (personaArea) personaArea.value = "";
+    if (rivalsInput) {
+      rivalsInput.value = "";
+      rivalsInput.dispatchEvent(new Event("input"));
+    }
+    this._editingCastCustomAvatar = "";
+    this._teardownModalHaSelectors(dlg);
+    this._mountCastMemberIconPicker();
+    const previewAvatar = dlg.querySelector('[data-role="cast-edit-preview-avatar"]');
+    if (previewAvatar) {
+      previewAvatar.replaceChildren(
+        createIcon(member.assigned_icon || "mdi:eye-outline")
+      );
+    }
+    const resetIconBtn = dlg.querySelector('[data-role="cast-reset-icon-btn"]');
+    if (resetIconBtn) resetIconBtn.hidden = true;
+    this._haptic("selection");
+  }
+
+  _removeEditingCastMember() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const idx = this._editingCastIndex;
+    if (idx >= 0 && idx < this._setupDraftCast.length) {
+      this._setupDraftCast.splice(idx, 1);
+    }
+    this._editingCastIndex = -1;
+    this._editingCastCustomAvatar = "";
+    this._closeCastMemberOverflowMenu();
+    if (dlg) {
+      this._teardownModalHaSelectors(dlg);
+      dlg.close();
+    }
+    this._refreshSetupCastRosterDOM();
+  }
+
+  _handleCastMemberFormSubmit(event) {
+    event.preventDefault();
+    const dlg = this.shadowRoot?.querySelector('[data-role="cast-member-modal"]');
+    const idx = this._editingCastIndex;
+    const member = this._setupDraftCast[idx];
+    if (!dlg || !member) {
+      dlg?.close();
+      return;
+    }
+
+    const rawName = String(dlg.querySelector("#hc-cast-member-name")?.value || "").trim();
+    const selectedCustomRole = String(
+      dlg.querySelector("#hc-cast-member-role")?.value || ""
+    ).trim();
+    const rawPersona = String(
+      dlg.querySelector("#hc-cast-member-persona")?.value || ""
+    ).trim();
+    const rawRivals = String(
+      dlg.querySelector("#hc-cast-member-rivals")?.value || ""
+    )
+      .trim()
+      .slice(0, MAX_CAST_RIVALS_CHARS);
+    const customIcon = String(this._editingCastCustomAvatar || "").trim();
+
+    const inferredRole = String(member.inferred_role || member.role || "House Fixture");
+    const effectiveRole =
+      selectedCustomRole && CLIENT_ARCHETYPE_BY_ROLE[selectedCustomRole]
+        ? selectedCustomRole
+        : inferredRole;
+    const roleArch = CLIENT_ARCHETYPE_BY_ROLE[effectiveRole] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+    const assignedIcon = String(member.assigned_icon || "mdi:eye-outline");
+
+    member.name = rawName || String(member.default_name || member.entity_id);
+    member.custom_role =
+      selectedCustomRole && CLIENT_ARCHETYPE_BY_ROLE[selectedCustomRole]
+        ? selectedCustomRole
+        : "";
+    member.role = effectiveRole;
+    member.default_persona = roleArch.persona;
+    member.persona = rawPersona;
+    member.custom_rivals = rawRivals;
+    member.custom_avatar =
+      customIcon.startsWith("mdi:") && customIcon !== assignedIcon ? customIcon : "";
+    member.avatar = member.custom_avatar || assignedIcon;
+    member.accent_color = String(member.custom_accent_color || roleArch.accent_color || "#03a9f4");
+
+    this._editingCastIndex = -1;
+    this._editingCastCustomAvatar = "";
+    this._closeCastMemberOverflowMenu();
+    this._teardownModalHaSelectors(dlg);
+    dlg.close();
+    this._haptic("selection");
+    this._refreshSetupCastRosterDOM();
   }
 
   _populateSetupModal(dlg) {
@@ -2979,34 +4411,54 @@ class HomeChronicleCard extends HTMLElement {
 
     this._setupDraftCast = orderedIds
       .map((rawId) => String(rawId || "").trim())
-      .filter((eid) => Boolean(eid && eid.includes(".")))
+      .filter((eid) => Boolean(eid && eid.includes(".") && !isDisallowedCastEntity(eid)))
+      .slice(0, MAX_CAST_PERSONALITIES)
       .map((eid) => {
         const defaultName = this._resolveDefaultFriendlyName(eid, selectableById);
-        const st = this._hass?.states?.[eid];
+        const st = this._hass?.states?.[eid] || null;
         const dc = String(st?.attributes?.device_class || "");
-        const autoPreview = inferClientCastPreview(eid, defaultName, dc);
-        const customEntry = customById.get(eid) || null;
         const effectiveEntry = effectiveById.get(eid) || null;
+        const customEntry = customById.get(eid) || null;
+        const autoPreview = inferClientCastPreview(
+          eid,
+          defaultName,
+          dc,
+          st,
+          String(effectiveEntry?.assigned_icon || "")
+        );
+        const inferredRole = String(effectiveEntry?.inferred_role || autoPreview.role);
+        const assignedIcon = String(
+          autoPreview.assigned_icon || effectiveEntry?.assigned_icon || "mdi:eye-outline"
+        );
         const trackedAlias = hasTrackedMap
           ? String(setup.tracked_entities[eid] || "").trim()
           : "";
         const displayName = String(
           customEntry?.name || trackedAlias || effectiveEntry?.name || defaultName
         );
-        const hasCustomPersona = Boolean(
-          customEntry?.persona && customEntry.persona !== autoPreview.persona
-        );
         const customRole =
-          customEntry?.role && customEntry.role !== autoPreview.role
+          customEntry?.role && CLIENT_ARCHETYPE_BY_ROLE[customEntry.role]
             ? String(customEntry.role)
-            : "";
+            : effectiveEntry?.custom_role && CLIENT_ARCHETYPE_BY_ROLE[effectiveEntry.custom_role]
+              ? String(effectiveEntry.custom_role)
+              : "";
+        const effRole = String(customRole || effectiveEntry?.role || inferredRole);
+        const effArch = CLIENT_ARCHETYPE_BY_ROLE[effRole] || HOUSE_FIXTURE_CLIENT_ARCHETYPE;
+        const hasCustomPersona = Boolean(
+          customEntry?.persona && customEntry.persona !== effArch.persona
+        );
+        const customRivals = String(
+          customEntry?.rivals || effectiveEntry?.custom_rivals || ""
+        ).trim();
+        const rawCustomAvatar = String(
+          customEntry?.avatar || effectiveEntry?.custom_avatar || ""
+        ).trim();
         const customAvatar =
-          customEntry?.avatar && customEntry.avatar !== autoPreview.avatar
-            ? String(customEntry.avatar)
+          rawCustomAvatar.startsWith("mdi:") && rawCustomAvatar !== assignedIcon
+            ? rawCustomAvatar
             : "";
         const customAccent =
-          customEntry?.accent_color &&
-          customEntry.accent_color !== autoPreview.accent_color
+          customEntry?.accent_color && customEntry.accent_color !== effArch.accent_color
             ? String(customEntry.accent_color)
             : "";
 
@@ -3014,20 +4466,23 @@ class HomeChronicleCard extends HTMLElement {
           entity_id: eid,
           default_name: defaultName,
           name: displayName,
-          role: String(customRole || effectiveEntry?.role || autoPreview.role),
-          persona: hasCustomPersona ? String(customEntry.persona) : "",
-          default_persona: String(autoPreview.persona),
-          avatar: String(customAvatar || effectiveEntry?.avatar || autoPreview.avatar),
-          accent_color: String(
-            customAccent || effectiveEntry?.accent_color || autoPreview.accent_color
-          ),
+          inferred_role: inferredRole,
+          role: effRole,
           custom_role: customRole,
+          persona: hasCustomPersona ? String(customEntry.persona) : "",
+          default_persona: String(effArch.persona || autoPreview.persona),
+          custom_rivals: customRivals,
+          avatar: String(customAvatar || assignedIcon),
+          assigned_icon: assignedIcon,
           custom_avatar: customAvatar,
+          accent_color: String(
+            customAccent || effArch.accent_color || effectiveEntry?.accent_color || autoPreview.accent_color
+          ),
           custom_accent_color: customAccent,
         };
       });
 
-    // 1. Group Chat Personalities (~10-20 Entities)
+    // 1. Group Chat Personalities (~10-20 Entities, 25 Hard Max)
     const castSet = document.createElement("fieldset");
     castSet.className = "setup-fieldset";
     const castLegend = document.createElement("legend");
@@ -3045,44 +4500,22 @@ class HomeChronicleCard extends HTMLElement {
     const autoSuggestBtn = document.createElement("button");
     autoSuggestBtn.type = "button";
     autoSuggestBtn.className = "setup-secondary-btn";
+    autoSuggestBtn.dataset.role = "open-auto-suggest";
     autoSuggestBtn.dataset.haptic = "light";
     const autoSuggestTxt = document.createElement("span");
     autoSuggestTxt.textContent = "Auto-Suggest Major Appliances";
     autoSuggestBtn.append(createIcon("mdi:auto-fix"), autoSuggestTxt);
     autoSuggestBtn.addEventListener("click", async () => {
       autoSuggestBtn.disabled = true;
-      const res = await this._invokeBackendAction("suggest_cast_entities", {});
-      autoSuggestBtn.disabled = false;
-      const suggestions = Array.isArray(res?.meta?.suggestions)
-        ? res.meta.suggestions
-        : (setup.recommended_entity_ids || []).map((eid) =>
-            inferClientCastPreview(eid, this._resolveDefaultFriendlyName(eid, selectableById))
-          );
-      for (const s of suggestions) {
-        if (this._setupDraftCast.length >= 20) break;
-        if (!s?.entity_id || this._setupDraftCast.some((c) => c.entity_id === s.entity_id)) {
-          continue;
+      let suggestions = [];
+      if (this._hass && typeof this._hass.callWS === "function") {
+        const res = await this._invokeBackendAction("suggest_cast_entities", {});
+        if (Array.isArray(res?.meta?.suggestions)) {
+          suggestions = res.meta.suggestions;
         }
-        const sugId = String(s.entity_id);
-        const sugDefaultName = String(
-          s.name || this._resolveDefaultFriendlyName(sugId, selectableById)
-        );
-        this._setupDraftCast.push({
-          entity_id: sugId,
-          default_name: sugDefaultName,
-          name: sugDefaultName,
-          role: String(s.role || "Appliance"),
-          persona: "",
-          default_persona: String(s.persona || ""),
-          avatar: String(s.avatar || "mdi:robot-happy-outline"),
-          accent_color: String(s.accent_color || "#03a9f4"),
-          custom_role: "",
-          custom_avatar: "",
-          custom_accent_color: "",
-        });
       }
-      this._haptic("success");
-      this._refreshSetupCastRosterDOM();
+      autoSuggestBtn.disabled = false;
+      this._openAutoSuggestModal(suggestions, selectableById);
     });
 
     castHeaderBar.append(countPill, autoSuggestBtn);
@@ -3100,10 +4533,16 @@ class HomeChronicleCard extends HTMLElement {
     addField.append(addLbl, pickerSlot);
     castSet.appendChild(addField);
 
-    const quickWrap = document.createElement("div");
-    quickWrap.className = "quick-suggest-wrap";
-    quickWrap.dataset.role = "cast-recommended-chips";
-    castSet.appendChild(quickWrap);
+    const rosterHeader = document.createElement("div");
+    rosterHeader.className = "cast-roster-header";
+    const rosterTitle = document.createElement("span");
+    rosterTitle.className = "setup-label";
+    rosterTitle.textContent = "Selected Cast Personalities";
+    const rosterMaxCounter = document.createElement("span");
+    rosterMaxCounter.className = "cast-max-counter";
+    rosterMaxCounter.dataset.role = "cast-max-counter";
+    rosterHeader.append(rosterTitle, rosterMaxCounter);
+    castSet.appendChild(rosterHeader);
 
     const rosterList = document.createElement("div");
     rosterList.className = "cast-roster-list";
@@ -3120,7 +4559,7 @@ class HomeChronicleCard extends HTMLElement {
     autoCastInput.checked = curAutoCast;
     const autoCastTxt = document.createElement("span");
     autoCastTxt.textContent =
-      "Automatically assign built-in appliance roles, rivalries & icons when left blank";
+      "Automatically assign built-in appliance roles, rivalries & entity icons when left blank";
     autoCastRow.append(autoCastInput, autoCastTxt);
     castSet.appendChild(autoCastRow);
 
@@ -3475,13 +4914,16 @@ class HomeChronicleCard extends HTMLElement {
     const entityAliases = {};
     const customCastMembers = [];
 
-    for (const item of this._setupDraftCast) {
+    for (const item of this._setupDraftCast.slice(0, MAX_CAST_PERSONALITIES)) {
       const eid = String(item.entity_id || "").trim();
       if (!eid) continue;
       trackedIds.push(eid);
       const cleanName = String(item.name || "").trim();
       const defaultName = String(item.default_name || "").trim();
       const cleanPersona = String(item.persona || "").trim();
+      const cleanRivals = String(item.custom_rivals || "")
+        .trim()
+        .slice(0, MAX_CAST_RIVALS_CHARS);
       if (cleanName) {
         entityAliases[eid] = cleanName;
       }
@@ -3493,6 +4935,7 @@ class HomeChronicleCard extends HTMLElement {
       const customAccent = String(item.custom_accent_color || "").trim();
       if (
         cleanPersona ||
+        cleanRivals ||
         hasCustomName ||
         customRole ||
         customAvatar ||
@@ -3503,6 +4946,7 @@ class HomeChronicleCard extends HTMLElement {
           name: cleanName || defaultName || eid,
         };
         if (cleanPersona) overrideEntry.persona = cleanPersona;
+        if (cleanRivals) overrideEntry.rivals = cleanRivals;
         if (customRole) overrideEntry.role = customRole;
         if (customAvatar) overrideEntry.avatar = customAvatar;
         if (customAccent) overrideEntry.accent_color = customAccent;
@@ -3533,18 +4977,65 @@ class HomeChronicleCard extends HTMLElement {
     this._expectHapticConfirmation("configure_chronicle_setup");
 
     try {
-      const res = await this._hass.callWS({
-        type: `${DOMAIN}/mutate`,
-        action: "configure_chronicle_setup",
-        payload,
-        op_id: `setup_${Date.now()}`,
-      });
+      if (this._hass && typeof this._hass.callWS === "function") {
+        const res = await this._hass.callWS({
+          type: `${DOMAIN}/mutate`,
+          action: "configure_chronicle_setup",
+          payload,
+          op_id: `setup_${Date.now()}`,
+        });
+        if (res && res.state && res.state.house) {
+          this._handleIncomingBackendState(res.state);
+        }
+      } else {
+        // Offline / static demo fallback
+        const nextCast = this._setupDraftCast.map((m) => ({
+          entity_id: m.entity_id,
+          name: m.name || m.default_name,
+          inferred_role: m.inferred_role || m.role,
+          role: m.custom_role || m.role,
+          custom_role: m.custom_role || "",
+          persona: m.persona || m.default_persona,
+          rivals:
+            m.custom_rivals ||
+            computeClientAutoRivals(
+              m.custom_role || m.role,
+              this._setupDraftCast,
+              m.entity_id
+            ),
+          custom_rivals: m.custom_rivals || "",
+          avatar: m.custom_avatar || m.assigned_icon || m.avatar,
+          assigned_icon: m.assigned_icon || m.avatar,
+          custom_avatar: m.custom_avatar || "",
+          accent_color: m.accent_color,
+          source:
+            m.custom_role || m.persona || m.custom_rivals || m.custom_avatar
+              ? "custom"
+              : "auto",
+        }));
+        const curState = deepClone(this._resolveEffectiveState());
+        curState.house = {
+          ...(curState.house || {}),
+          name: payload.house_name,
+          operating_mode: payload.operating_mode,
+          narrator_persona: payload.narrator_persona,
+          cast_count: nextCast.length,
+        };
+        curState.setup = {
+          ...(curState.setup || {}),
+          operating_mode: payload.operating_mode,
+          narrator_persona: payload.narrator_persona,
+          tracked_entities: Object.fromEntries(
+            nextCast.map((c) => [c.entity_id, c.name])
+          ),
+          cast_members: nextCast,
+          custom_cast_members: customCastMembers,
+        };
+        this._chronicleState = curState;
+        this._backendHydrated = true;
+      }
       this._setupSubmitting = false;
       if (confirmBtn) confirmBtn.disabled = false;
-      if (res && res.state && res.state.house) {
-        this._backendHydrated = true;
-        this._chronicleState = res.state;
-      }
       this._confirmPendingHaptic("configure_chronicle_setup", "success");
       this._teardownModalHaSelectors();
       dlg.close();
@@ -3702,10 +5193,20 @@ class HomeChronicleCard extends HTMLElement {
           flex-shrink: 0;
         }
         .hero-header[hidden],
+        .sub-toolbar[hidden],
         .cast-bar-wrap[hidden],
         .status-banner[hidden],
         .jump-latest-btn[hidden] {
           display: none !important;
+        }
+        .sub-toolbar {
+          padding: 6px 52px 6px 12px;
+          border-bottom: 1px solid var(--hc-border);
+          background: var(--hc-surface);
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
         }
         .hero-title-group {
           display: flex;
@@ -3757,8 +5258,7 @@ class HomeChronicleCard extends HTMLElement {
           gap: 5px;
           flex-wrap: wrap;
         }
-        .meta-pill,
-        .mode-pill-btn {
+        .meta-pill {
           display: inline-flex;
           align-items: center;
           gap: 4px;
@@ -3772,22 +5272,17 @@ class HomeChronicleCard extends HTMLElement {
           font-weight: 600;
           font-variant-numeric: tabular-nums;
         }
-        .mode-pill-btn {
-          appearance: none;
-          cursor: pointer;
+        .meta-pill[data-tone="active"] {
           color: var(--hc-text);
-          border-color: color-mix(in srgb, var(--hc-primary) 35%, var(--hc-border));
-          background: color-mix(in srgb, var(--hc-primary) 9%, var(--hc-bg));
-          transition: background-color 0.15s ease, border-color 0.15s ease;
+          border-color: color-mix(in srgb, var(--hc-success) 45%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-success) 10%, var(--hc-bg));
         }
-        .mode-pill-btn:hover {
-          border-color: var(--hc-primary);
-          background: color-mix(in srgb, var(--hc-primary) 16%, var(--hc-bg));
-        }
-        .meta-pill ha-icon,
-        .mode-pill-btn ha-icon {
+        .meta-pill ha-icon {
           --mdc-icon-size: 13px;
           color: var(--state-icon-color, var(--hc-primary));
+        }
+        .meta-pill[data-tone="active"] ha-icon {
+          color: var(--hc-success);
         }
         .icon-action-btn {
           position: relative;
@@ -3808,87 +5303,112 @@ class HomeChronicleCard extends HTMLElement {
           color: var(--hc-text);
           background: color-mix(in srgb, var(--hc-text) 8%, transparent);
         }
+        .icon-action-btn[data-active="true"] {
+          color: var(--hc-primary);
+          background: color-mix(in srgb, var(--hc-primary) 14%, transparent);
+        }
         .icon-action-btn.subtle {
           width: 26px;
           height: 26px;
         }
+        .icon-count-pip {
+          position: absolute;
+          top: 1px;
+          inset-inline-end: 0;
+          min-width: 14px;
+          height: 14px;
+          padding: 0 3px;
+          border-radius: 999px;
+          background: var(--hc-primary);
+          color: var(--hc-on-primary);
+          font-size: 9.5px;
+          font-weight: 700;
+          line-height: 14px;
+          text-align: center;
+          font-variant-numeric: tabular-nums;
+          box-sizing: border-box;
+          pointer-events: none;
+        }
         .cast-bar-wrap {
-          padding: 7px 12px;
+          padding: 8px 12px 9px;
           border-bottom: 1px solid var(--hc-border);
           background: var(--hc-bg);
           flex-shrink: 0;
         }
-        .cast-strip {
-          display: flex;
-          align-items: center;
+        .cast-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
           gap: 6px;
-          overflow-x: auto;
-          scrollbar-width: thin;
-          padding-bottom: 1px;
+          width: 100%;
+          box-sizing: border-box;
         }
-        .cast-chip {
+        .cast-pill {
           appearance: none;
+          box-sizing: border-box;
+          width: 100%;
+          min-width: 0;
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          padding: 3px 9px 3px 5px;
+          padding: 5px 9px 5px 7px;
           border-radius: 999px;
           border: 1px solid var(--hc-border);
           background: var(--hc-surface);
-          color: var(--hc-text);
+          color: var(--hc-muted);
           font: inherit;
           font-size: 11px;
           font-weight: 600;
           cursor: pointer;
-          flex-shrink: 0;
-          transition: border-color 0.15s ease, background-color 0.15s ease;
+          text-align: start;
+          transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
         }
-        .cast-chip[data-active="true"] {
-          border-color: color-mix(in srgb, var(--avatar-accent, var(--hc-primary)) 48%, var(--hc-border));
-          background: color-mix(in srgb, var(--avatar-accent, var(--hc-primary)) 8%, var(--hc-bg));
-        }
-        .cast-chip:hover {
-          border-color: var(--avatar-accent, var(--hc-primary));
-        }
-        .cast-chip-dot {
-          position: relative;
-          width: 22px;
-          height: 22px;
-          border-radius: 50%;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          background: color-mix(in srgb, var(--avatar-accent, var(--hc-primary)) 16%, var(--hc-bg));
-          color: var(--avatar-accent, var(--hc-primary));
-        }
-        .cast-chip-dot ha-icon {
-          --mdc-icon-size: 13px;
-        }
-        .cast-live-pip {
-          position: absolute;
-          right: -1px;
-          bottom: -1px;
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          background: var(--hc-success);
-          border: 1.5px solid var(--hc-bg);
-        }
-        .cast-chip-state {
+        .cast-pill ha-icon {
+          --mdc-icon-size: 14px;
           color: var(--hc-muted);
-          font-weight: 500;
-          max-width: 110px;
+          flex-shrink: 0;
+        }
+        .cast-pill[data-status="active"] {
+          background: color-mix(in srgb, var(--hc-success) 16%, var(--hc-bg));
+          border-color: color-mix(in srgb, var(--hc-success) 55%, var(--hc-border));
+          color: var(--hc-text);
+        }
+        .cast-pill[data-status="active"] ha-icon {
+          color: var(--hc-success);
+        }
+        .cast-pill[data-status="unavailable"] {
+          background: color-mix(in srgb, var(--hc-warn) 12%, var(--hc-surface));
+          border: 1px dashed color-mix(in srgb, var(--hc-warn) 48%, var(--hc-border));
+          color: var(--hc-muted);
+        }
+        .cast-pill[data-status="unavailable"] ha-icon {
+          color: var(--hc-warn);
+        }
+        .cast-pill:hover {
+          border-color: var(--hc-primary);
+          color: var(--hc-text);
+        }
+        .cast-pill[data-status="active"]:hover {
+          border-color: var(--hc-success);
+          background: color-mix(in srgb, var(--hc-success) 22%, var(--hc-bg));
+        }
+        .cast-pill-name {
+          min-width: 0;
+          flex: 1;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
         .status-banner {
-          padding: 7px 14px;
+          padding: 6px 12px 6px 14px;
           font-size: 11.5px;
           font-weight: 600;
           background: color-mix(in srgb, var(--hc-info) 13%, var(--hc-bg));
           color: var(--hc-text);
           border-bottom: 1px solid var(--hc-border);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
           flex-shrink: 0;
         }
         .status-banner[data-tone="success"] {
@@ -3896,6 +5416,40 @@ class HomeChronicleCard extends HTMLElement {
         }
         .status-banner[data-tone="warn"] {
           background: color-mix(in srgb, var(--hc-warn) 15%, var(--hc-bg));
+        }
+        .status-banner-text {
+          flex: 1;
+          min-width: 0;
+        }
+        .banner-undo-btn {
+          appearance: none;
+          width: 28px;
+          height: 28px;
+          padding: 0;
+          border-radius: 50%;
+          border: 1px solid color-mix(in srgb, var(--hc-primary) 42%, var(--hc-border));
+          background: var(--hc-bg);
+          color: var(--hc-primary);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+          transition: background-color 0.15s ease;
+        }
+        .banner-undo-btn ha-icon {
+          --mdc-icon-size: 15px;
+        }
+        .banner-undo-btn:hover {
+          background: color-mix(in srgb, var(--hc-primary) 12%, var(--hc-bg));
+        }
+        .feed-stage {
+          position: relative;
+          flex: 1;
+          min-height: 0;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
         }
         .chat-feed {
           flex: 1;
@@ -3907,6 +5461,30 @@ class HomeChronicleCard extends HTMLElement {
           flex-direction: column;
           gap: 11px;
           min-height: 0;
+        }
+        .hidden-moderation-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px 10px;
+          border-radius: 10px;
+          border: 1px dashed color-mix(in srgb, var(--hc-primary) 42%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 7%, var(--hc-surface));
+          color: var(--hc-muted);
+          font-size: 11.5px;
+          font-weight: 600;
+          flex-shrink: 0;
+        }
+        .hidden-moderation-copy {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          min-width: 0;
+        }
+        .hidden-moderation-copy ha-icon {
+          --mdc-icon-size: 15px;
+          color: var(--hc-primary);
         }
         .onboarding-callout {
           display: flex;
@@ -3976,6 +5554,13 @@ class HomeChronicleCard extends HTMLElement {
           align-items: flex-start;
           gap: 9px;
           min-width: 0;
+        }
+        .chat-msg[data-dismissed="true"] {
+          opacity: 0.74;
+        }
+        .chat-msg[data-dismissed="true"] .chat-bubble {
+          border-style: dashed;
+          border-color: color-mix(in srgb, var(--hc-warn) 45%, var(--hc-border));
         }
         .chat-avatar-btn {
           appearance: none;
@@ -4100,7 +5685,7 @@ class HomeChronicleCard extends HTMLElement {
         }
         .jump-latest-btn {
           position: absolute;
-          bottom: 14px;
+          top: 12px;
           inset-inline-end: 16px;
           z-index: 4;
           appearance: none;
@@ -4117,9 +5702,9 @@ class HomeChronicleCard extends HTMLElement {
           cursor: pointer;
         }
         .house-crest-btn:focus-visible,
-        .mode-pill-btn:focus-visible,
         .icon-action-btn:focus-visible,
-        .cast-chip:focus-visible,
+        .cast-pill:focus-visible,
+        .banner-undo-btn:focus-visible,
         .chat-avatar-btn:focus-visible,
         .chat-sender-btn:focus-visible,
         .jump-latest-btn:focus-visible,
@@ -4253,6 +5838,33 @@ class HomeChronicleCard extends HTMLElement {
           overflow: hidden;
           overscroll-behavior: contain;
         }
+        @media (min-width: 601px) {
+          dialog.ha-modal.ha-confirm-modal {
+            width: min(430px, calc(100vw - 32px));
+            max-width: min(430px, calc(100vw - 32px));
+          }
+          dialog.ha-modal.ha-sub-modal {
+            width: min(520px, calc(100vw - 40px));
+            max-width: min(520px, calc(100vw - 40px));
+          }
+        }
+        .confirm-warning-box {
+          display: flex;
+          align-items: flex-start;
+          gap: 11px;
+          padding: 12px 13px;
+          border-radius: 10px;
+          border: 1px solid color-mix(in srgb, var(--warning-color, #ffa600) 45%, var(--divider-color, rgba(0, 0, 0, 0.14)));
+          background: color-mix(in srgb, var(--warning-color, #ffa600) 10%, var(--secondary-background-color, #f5f5f5));
+          font-size: 13px;
+          line-height: 1.45;
+          color: var(--primary-text-color, #212121);
+        }
+        .confirm-warning-box ha-icon {
+          --mdc-icon-size: 20px;
+          color: var(--warning-color, #ffa600);
+          margin-top: 1px;
+        }
         dialog.ha-modal[open] {
           display: flex;
           flex-direction: column;
@@ -4359,11 +5971,66 @@ class HomeChronicleCard extends HTMLElement {
           opacity: 0.45;
           cursor: not-allowed;
         }
+        .ha-modal-menu {
+          position: absolute;
+          top: calc(100% + 6px);
+          inset-inline-end: 0;
+          z-index: 20;
+          min-width: 215px;
+          padding: 6px;
+          border-radius: 12px;
+          border: 1px solid var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.14)));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          box-shadow: var(--ha-card-box-shadow, 0 8px 24px rgba(0, 0, 0, 0.24));
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+        .ha-modal-menu[hidden] {
+          display: none !important;
+        }
+        .ha-modal-menu-divider {
+          height: 1px;
+          margin: 4px 2px;
+          background: var(--divider-color, rgba(0, 0, 0, 0.14));
+        }
+        .ha-modal-menu-item {
+          appearance: none;
+          width: 100%;
+          border: none;
+          border-radius: 8px;
+          padding: 8px 10px;
+          background: transparent;
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 13px;
+          font-weight: 500;
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          text-align: start;
+          cursor: pointer;
+        }
+        .ha-modal-menu-item ha-icon {
+          --mdc-icon-size: 18px;
+          color: var(--secondary-text-color, #727272);
+          flex-shrink: 0;
+        }
+        .ha-modal-menu-item:hover {
+          background: color-mix(in srgb, var(--primary-text-color, #212121) 8%, transparent);
+        }
+        .ha-modal-menu-item[data-destructive="true"],
+        .ha-modal-menu-item[data-destructive="true"] ha-icon {
+          color: var(--error-color, #db4437);
+        }
         .ha-modal-icon-btn:focus-visible,
         .ha-modal-confirm-btn:focus-visible,
+        .ha-modal-menu-item:focus-visible,
         .setup-secondary-btn:focus-visible,
-        .quick-suggest-chip:focus-visible,
-        .cast-remove-btn:focus-visible {
+        .cast-row-edit-btn:focus-visible,
+        .rival-chip:focus-visible,
+        .cast-inline-link-btn:focus-visible,
+        .cast-body-remove-btn:focus-visible {
           outline: 2px solid var(--primary-color, #03a9f4);
           outline-offset: 2px;
         }
@@ -4407,6 +6074,7 @@ class HomeChronicleCard extends HTMLElement {
         .cast-count-pill {
           font-size: 11.5px;
           font-weight: 700;
+          font-variant-numeric: tabular-nums;
           padding: 4px 10px;
           border-radius: 999px;
           background: var(--card-background-color, var(--ha-card-background, #ffffff));
@@ -4429,36 +6097,21 @@ class HomeChronicleCard extends HTMLElement {
           display: block;
           width: 100%;
         }
-        .quick-suggest-wrap {
+        .cast-roster-header {
           display: flex;
           align-items: center;
-          gap: 5px;
-          flex-wrap: wrap;
+          justify-content: space-between;
+          gap: 8px;
+          padding-top: 2px;
         }
-        .quick-suggest-chip {
-          appearance: none;
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          padding: 4px 9px;
-          border-radius: 999px;
-          border: 1px dashed var(--divider-color, rgba(0, 0, 0, 0.24));
-          background: var(--card-background-color, var(--ha-card-background, #ffffff));
-          color: var(--secondary-text-color, #727272);
-          font: inherit;
+        .cast-max-counter {
           font-size: 11px;
           font-weight: 600;
-          cursor: pointer;
-        }
-        .quick-suggest-chip:hover {
-          border-color: var(--primary-color, #03a9f4);
-          color: var(--primary-color, #03a9f4);
-        }
-        .quick-suggest-chip ha-icon {
-          --mdc-icon-size: 13px;
+          font-variant-numeric: tabular-nums;
+          color: var(--secondary-text-color, #727272);
         }
         .cast-roster-list {
-          max-height: 270px;
+          max-height: 290px;
           overflow-y: auto;
           display: flex;
           flex-direction: column;
@@ -4473,18 +6126,31 @@ class HomeChronicleCard extends HTMLElement {
           font-size: 12px;
           text-align: center;
         }
+        .setup-empty-cast[hidden] {
+          display: none !important;
+        }
         .cast-edit-row {
           display: flex;
-          align-items: flex-start;
+          align-items: center;
           gap: 9px;
-          padding: 8px 10px;
-          border-radius: 9px;
+          padding: 9px 10px;
+          border-radius: 10px;
           border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
           background: var(--card-background-color, var(--ha-card-background, #ffffff));
         }
+        .cast-rank-badge {
+          font-size: 10.5px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          padding: 2px 6px;
+          border-radius: 6px;
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--secondary-text-color, #727272);
+          flex-shrink: 0;
+        }
         .cast-edit-avatar {
-          width: 30px;
-          height: 30px;
+          width: 32px;
+          height: 32px;
           border-radius: 50%;
           display: inline-flex;
           align-items: center;
@@ -4492,37 +6158,39 @@ class HomeChronicleCard extends HTMLElement {
           background: color-mix(in srgb, var(--avatar-accent, var(--primary-color, #03a9f4)) 16%, transparent);
           color: var(--avatar-accent, var(--primary-color, #03a9f4));
           flex-shrink: 0;
-          margin-top: 2px;
         }
         .cast-edit-avatar ha-icon {
-          --mdc-icon-size: 16px;
+          --mdc-icon-size: 17px;
+        }
+        .cast-edit-avatar.large {
+          width: 40px;
+          height: 40px;
+        }
+        .cast-edit-avatar.large ha-icon {
+          --mdc-icon-size: 21px;
         }
         .cast-edit-fields {
           flex: 1;
           min-width: 0;
           display: flex;
           flex-direction: column;
-          gap: 5px;
+          gap: 3px;
         }
         .cast-edit-top {
           display: flex;
           align-items: center;
           gap: 6px;
+          flex-wrap: wrap;
+          min-width: 0;
         }
-        .cast-name-input,
-        .cast-persona-input {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 5px 8px;
-          border-radius: 6px;
-          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.2));
-          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+        .cast-display-name {
+          font-size: 13px;
+          font-weight: 700;
           color: var(--primary-text-color, #212121);
-          font: inherit;
-          font-size: 12px;
-        }
-        .cast-name-input {
-          font-weight: 600;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          max-width: 100%;
         }
         .cast-role-tag {
           font-size: 10.5px;
@@ -4534,17 +6202,36 @@ class HomeChronicleCard extends HTMLElement {
           white-space: nowrap;
           flex-shrink: 0;
         }
-        .cast-id-caption {
-          font-size: 10.5px;
+        .cast-custom-tag {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 1.5px 6px;
+          border-radius: 999px;
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+          color: var(--primary-color, #03a9f4);
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .cast-summary-line {
+          font-size: 11.5px;
+          line-height: 1.35;
           color: var(--secondary-text-color, #727272);
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        .cast-remove-btn {
+        .cast-id-caption {
+          font-size: 10.5px;
+          color: var(--secondary-text-color, #727272);
+          opacity: 0.85;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .cast-row-edit-btn {
           appearance: none;
-          width: 28px;
-          height: 28px;
+          width: 34px;
+          height: 34px;
           padding: 0;
           border: none;
           border-radius: 50%;
@@ -4555,10 +6242,211 @@ class HomeChronicleCard extends HTMLElement {
           justify-content: center;
           cursor: pointer;
           flex-shrink: 0;
+          transition: color 0.15s ease, background-color 0.15s ease;
         }
-        .cast-remove-btn:hover {
+        .cast-row-edit-btn ha-icon {
+          --mdc-icon-size: 18px;
+        }
+        .cast-row-edit-btn:hover {
+          color: var(--primary-color, #03a9f4);
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+        }
+
+        /* ---------------- Auto-Suggest & Edit Cast Modals ---------------- */
+        .suggest-capacity-bar {
+          padding: 9px 11px;
+          border-radius: 9px;
+          font-size: 12px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--primary-text-color, #212121);
+        }
+        .suggest-capacity-bar[data-tone="good"] {
+          border-color: var(--success-color, #43a047);
+          color: var(--success-color, #43a047);
+        }
+        .suggest-capacity-bar[data-tone="warn"] {
+          border-color: var(--warning-color, #ffa600);
+          color: var(--warning-color, #ffa600);
+        }
+        .suggest-toolbar {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .suggest-filter-input {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.22));
+          background: var(--card-background-color, var(--ha-card-background, #ffffff));
+          color: var(--primary-text-color, #212121);
+          font: inherit;
+          font-size: 13px;
+        }
+        .suggest-toolbar-btns {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .setup-secondary-btn.subtle {
+          border-color: var(--divider-color, rgba(0, 0, 0, 0.22));
+          color: var(--secondary-text-color, #727272);
+        }
+        .suggest-candidate-list {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+        .suggest-candidate-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 9px 11px;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.15));
+          background: var(--secondary-background-color, #f5f5f5);
+          cursor: pointer;
+          transition: border-color 0.15s ease, opacity 0.15s ease;
+        }
+        .suggest-candidate-row[hidden] {
+          display: none !important;
+        }
+        .suggest-candidate-row[data-checked="true"] {
+          border-color: var(--primary-color, #03a9f4);
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, var(--card-background-color, #ffffff));
+        }
+        .suggest-candidate-row[data-disabled="true"] {
+          opacity: 0.52;
+          cursor: not-allowed;
+        }
+        .suggest-candidate-row input[type="checkbox"] {
+          width: 17px;
+          height: 17px;
+          accent-color: var(--primary-color, #03a9f4);
+          flex-shrink: 0;
+        }
+        .suggest-status-tag {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 1.5px 6px;
+          border-radius: 999px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.16));
+          color: var(--secondary-text-color, #727272);
+          white-space: nowrap;
+        }
+        .suggest-status-tag[data-active="true"] {
+          border-color: var(--success-color, #43a047);
+          color: var(--success-color, #43a047);
+        }
+        .cast-modal-identity {
+          display: flex;
+          align-items: center;
+          gap: 11px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          background: var(--secondary-background-color, #f5f5f5);
+        }
+        .cast-modal-identity-copy {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .cast-modal-rank-line {
+          font-size: 12.5px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          color: var(--primary-text-color, #212121);
+        }
+        .setup-label-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .cast-inline-link-btn {
+          appearance: none;
+          border: none;
+          padding: 2px 6px;
+          border-radius: 6px;
+          background: transparent;
+          color: var(--primary-color, #03a9f4);
+          font: inherit;
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .cast-inline-link-btn[hidden] {
+          display: none !important;
+        }
+        .setup-field-hint {
+          font-size: 11px;
+          line-height: 1.35;
+          color: var(--secondary-text-color, #727272);
+        }
+        .rival-chip-wrap {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          flex-wrap: wrap;
+          padding-top: 2px;
+        }
+        .rival-chip {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.2));
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--secondary-text-color, #727272);
+          font: inherit;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .rival-chip ha-icon {
+          --mdc-icon-size: 13px;
+        }
+        .rival-chip[data-selected="true"] {
+          border-color: var(--primary-color, #03a9f4);
+          background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+          color: var(--primary-color, #03a9f4);
+        }
+        .cast-danger-zone {
+          padding-top: 6px;
+          border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.14));
+          display: flex;
+          justify-content: flex-start;
+        }
+        .cast-body-remove-btn {
+          appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 8px 12px;
+          border-radius: 8px;
+          border: 1px solid color-mix(in srgb, var(--error-color, #db4437) 45%, var(--divider-color, rgba(0, 0, 0, 0.16)));
+          background: color-mix(in srgb, var(--error-color, #db4437) 8%, transparent);
           color: var(--error-color, #db4437);
-          background: color-mix(in srgb, var(--error-color, #db4437) 10%, transparent);
+          font: inherit;
+          font-size: 12.5px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .cast-body-remove-btn ha-icon {
+          --mdc-icon-size: 17px;
+        }
+        .cast-body-remove-btn:hover {
+          background: color-mix(in srgb, var(--error-color, #db4437) 14%, transparent);
         }
         .setup-ai-subbox {
           display: flex;
@@ -4712,20 +6600,23 @@ class HomeChronicleCard extends HTMLElement {
 
           <div class="card-shell" data-role="card-shell">
             <header class="hero-header" data-role="hero-header"></header>
-            <div class="cast-bar-wrap" data-role="cast-bar-wrap"></div>
+            <div class="sub-toolbar" data-role="sub-toolbar" hidden></div>
+            <div class="cast-bar-wrap" data-role="cast-bar-wrap" hidden></div>
             <div class="status-banner" data-role="status-banner" role="status" aria-live="polite" hidden></div>
-            <main class="chat-feed" data-role="chat-feed" aria-label="Household Appliance Group Chat"></main>
-            <button
-              type="button"
-              class="jump-latest-btn"
-              data-role="jump-latest"
-              data-haptic="light"
-              aria-label="Jump to latest messages"
-              title="Jump to latest messages"
-              hidden
-            >
-              <ha-icon icon="mdi:arrow-down" aria-hidden="true"></ha-icon>
-            </button>
+            <div class="feed-stage">
+              <main class="chat-feed" data-role="chat-feed" aria-label="Household Appliance Group Chat"></main>
+              <button
+                type="button"
+                class="jump-latest-btn"
+                data-role="jump-latest"
+                data-haptic="light"
+                aria-label="Jump to latest messages"
+                title="Jump to latest messages"
+                hidden
+              >
+                <ha-icon icon="mdi:arrow-up" aria-hidden="true"></ha-icon>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -4797,6 +6688,154 @@ class HomeChronicleCard extends HTMLElement {
             <div class="ha-modal-body" data-role="setup-modal-body"></div>
           </form>
         </dialog>
+
+        <dialog
+          class="ha-modal ha-sub-modal"
+          data-role="suggest-cast-modal"
+          data-modal-kind="form"
+          aria-labelledby="suggest-cast-title"
+        >
+          <form class="ha-modal-surface" data-role="suggest-cast-form" novalidate>
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Cancel"
+                title="Cancel"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="suggest-cast-title">Auto-Suggest Appliances</h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="submit"
+                  class="ha-modal-confirm-btn"
+                  data-modal-action="confirm"
+                  aria-label="Add Selected Appliances"
+                  title="Add Selected Appliances"
+                >
+                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                </button>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="suggest-modal-body"></div>
+          </form>
+        </dialog>
+
+        <dialog
+          class="ha-modal ha-sub-modal"
+          data-role="cast-member-modal"
+          data-modal-kind="form"
+          aria-labelledby="cast-member-modal-title"
+        >
+          <form class="ha-modal-surface" data-role="cast-member-form" novalidate>
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Cancel"
+                title="Cancel"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="cast-member-modal-title">Edit Personality</h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="button"
+                  class="ha-modal-icon-btn"
+                  data-modal-action="menu"
+                  data-haptic="light"
+                  aria-label="More options"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  title="More options"
+                >
+                  <ha-icon icon="mdi:dots-horizontal" aria-hidden="true"></ha-icon>
+                </button>
+                <button
+                  type="submit"
+                  class="ha-modal-confirm-btn"
+                  data-modal-action="confirm"
+                  aria-label="Save Personality"
+                  title="Save Personality"
+                >
+                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                </button>
+                <div
+                  class="ha-modal-menu"
+                  data-role="modal-overflow-menu"
+                  role="menu"
+                  hidden
+                >
+                  <button
+                    type="button"
+                    class="ha-modal-menu-item"
+                    role="menuitem"
+                    data-menu-action="reset-defaults"
+                    data-haptic="light"
+                  >
+                    <ha-icon icon="mdi:restore" aria-hidden="true"></ha-icon>
+                    <span>Reset to Auto Defaults</span>
+                  </button>
+                  <div class="ha-modal-menu-divider" role="separator"></div>
+                  <button
+                    type="button"
+                    class="ha-modal-menu-item"
+                    role="menuitem"
+                    data-menu-action="remove-cast"
+                    data-destructive="true"
+                    data-haptic="heavy"
+                  >
+                    <ha-icon icon="mdi:delete-outline" aria-hidden="true"></ha-icon>
+                    <span>Remove from Group Chat</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="cast-member-modal-body"></div>
+          </form>
+        </dialog>
+
+        <dialog
+          class="ha-modal ha-confirm-modal"
+          data-role="clear-confirm-modal"
+          data-modal-kind="form"
+          aria-labelledby="clear-confirm-title"
+        >
+          <form class="ha-modal-surface" data-role="clear-confirm-form" novalidate>
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Cancel"
+                title="Cancel"
+                autofocus
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="clear-confirm-title">Clear Group Chat?</h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="submit"
+                  class="ha-modal-confirm-btn"
+                  data-modal-action="confirm"
+                  data-haptic="heavy"
+                  aria-label="Confirm Clear Group Chat"
+                  title="Confirm Clear Group Chat"
+                >
+                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                </button>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="clear-confirm-body"></div>
+          </form>
+        </dialog>
       </ha-card>
     `;
 
@@ -4821,17 +6860,15 @@ class HomeChronicleCard extends HTMLElement {
     chatFeed?.addEventListener(
       "scroll",
       () => {
-        const distFromBottom =
-          chatFeed.scrollHeight - chatFeed.scrollTop - chatFeed.clientHeight;
-        this._stickToBottom = distFromBottom <= 72;
+        this._stickToTop = chatFeed.scrollTop <= 72;
         if (jumpBtn) {
-          jumpBtn.hidden = this._stickToBottom;
+          jumpBtn.hidden = this._stickToTop;
         }
       },
       { passive: true }
     );
     jumpBtn?.addEventListener("click", () => {
-      this._stickToBottom = true;
+      this._stickToTop = true;
       jumpBtn.hidden = true;
       this._scrollToLatestMessage();
     });
@@ -4873,16 +6910,121 @@ class HomeChronicleCard extends HTMLElement {
     if (setupDlg) {
       const modalClose = setupDlg.querySelector('[data-modal-action="close"]');
       modalClose?.addEventListener("click", () => {
-        this._teardownModalHaSelectors();
+        this._teardownModalHaSelectors(setupDlg);
         setupDlg.close();
       });
+      setupDlg.addEventListener("click", (ev) => {
+        if (ev.target === setupDlg) {
+          this._teardownModalHaSelectors(setupDlg);
+          setupDlg.close();
+        }
+      });
       setupDlg.addEventListener("close", () => {
-        this._teardownModalHaSelectors();
+        this._teardownModalHaSelectors(setupDlg);
       });
     }
     if (setupForm) {
       setupForm.addEventListener("submit", (ev) => {
         this._handleSetupFormSubmit(ev);
+      });
+    }
+
+    const suggestDlg = this.shadowRoot.querySelector('[data-role="suggest-cast-modal"]');
+    const suggestForm = this.shadowRoot.querySelector('[data-role="suggest-cast-form"]');
+    if (suggestDlg) {
+      const suggestClose = suggestDlg.querySelector('[data-modal-action="close"]');
+      suggestClose?.addEventListener("click", () => {
+        suggestDlg.close();
+      });
+      suggestDlg.addEventListener("click", (ev) => {
+        if (ev.target === suggestDlg) {
+          suggestDlg.close();
+        }
+      });
+    }
+    if (suggestForm) {
+      suggestForm.addEventListener("submit", (ev) => {
+        this._handleSuggestModalSubmit(ev);
+      });
+    }
+
+    const castMemberDlg = this.shadowRoot.querySelector('[data-role="cast-member-modal"]');
+    const castMemberForm = this.shadowRoot.querySelector('[data-role="cast-member-form"]');
+    if (castMemberDlg) {
+      const castClose = castMemberDlg.querySelector('[data-modal-action="close"]');
+      const menuBtn = castMemberDlg.querySelector('[data-modal-action="menu"]');
+      const menuEl = castMemberDlg.querySelector('[data-role="modal-overflow-menu"]');
+      const resetMenuBtn = castMemberDlg.querySelector('[data-menu-action="reset-defaults"]');
+      const removeMenuBtn = castMemberDlg.querySelector('[data-menu-action="remove-cast"]');
+
+      castClose?.addEventListener("click", () => {
+        this._closeCastMemberOverflowMenu();
+        this._teardownModalHaSelectors(castMemberDlg);
+        castMemberDlg.close();
+      });
+      menuBtn?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const nextOpen = Boolean(menuEl?.hidden);
+        if (menuEl) menuEl.hidden = !nextOpen;
+        menuBtn.setAttribute("aria-expanded", String(nextOpen));
+      });
+      resetMenuBtn?.addEventListener("click", () => {
+        this._resetEditingCastMemberToDefaults();
+      });
+      removeMenuBtn?.addEventListener("click", () => {
+        this._removeEditingCastMember();
+      });
+      castMemberDlg.addEventListener("click", (ev) => {
+        if (ev.target === castMemberDlg) {
+          this._closeCastMemberOverflowMenu();
+          this._teardownModalHaSelectors(castMemberDlg);
+          castMemberDlg.close();
+          return;
+        }
+        if (
+          menuEl &&
+          !menuEl.hidden &&
+          typeof ev.target?.closest === "function" &&
+          !ev.target.closest('[data-role="modal-overflow-menu"], [data-modal-action="menu"]')
+        ) {
+          this._closeCastMemberOverflowMenu();
+        }
+      });
+      castMemberDlg.addEventListener("cancel", (ev) => {
+        if (menuEl && !menuEl.hidden) {
+          ev.preventDefault();
+          this._closeCastMemberOverflowMenu();
+        }
+      });
+      castMemberDlg.addEventListener("close", () => {
+        this._closeCastMemberOverflowMenu();
+        this._teardownModalHaSelectors(castMemberDlg);
+      });
+    }
+    if (castMemberForm) {
+      castMemberForm.addEventListener("submit", (ev) => {
+        this._handleCastMemberFormSubmit(ev);
+      });
+    }
+
+    const clearDlg = this.shadowRoot.querySelector('[data-role="clear-confirm-modal"]');
+    const clearForm = this.shadowRoot.querySelector('[data-role="clear-confirm-form"]');
+    if (clearDlg) {
+      const clearClose = clearDlg.querySelector('[data-modal-action="close"]');
+      clearClose?.addEventListener("click", () => {
+        clearDlg.close();
+      });
+      clearDlg.addEventListener("click", (ev) => {
+        if (ev.target === clearDlg) {
+          clearDlg.close();
+        }
+      });
+    }
+    if (clearForm) {
+      clearForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        clearDlg?.close();
+        this._executeConfirmedClearChat();
       });
     }
 
@@ -4892,13 +7034,13 @@ class HomeChronicleCard extends HTMLElement {
   _scrollToLatestMessage() {
     const feed = this.shadowRoot?.querySelector('[data-role="chat-feed"]');
     if (!feed) return;
-    feed.scrollTop = feed.scrollHeight;
+    feed.scrollTop = 0;
   }
 
   async _handlePromptBanter() {
     const res = await this._invokeBackendAction("prompt_banter", {}, "prompt_banter");
     if (res) {
-      this._stickToBottom = true;
+      this._stickToTop = true;
       this._scrollToLatestMessage();
       const modeUsed = String(res.meta?.mode || "lite");
       if (modeUsed === "muted") {
@@ -4917,12 +7059,166 @@ class HomeChronicleCard extends HTMLElement {
     }
   }
 
-  async _handleClearChat() {
-    const res = await this._invokeBackendAction("clear_chat_history", {}, "clear_chat_history");
-    if (res) {
-      this._stickToBottom = true;
-      this._showTransientBanner("Cleared group chat history.", "info");
+  _openClearConfirmModal() {
+    if (!this._canCurrentUserAccess("clean_sweep_access")) {
+      this._haptic("warning");
+      return;
     }
+    const dlg = this.shadowRoot?.querySelector('[data-role="clear-confirm-modal"]');
+    const bodyEl = dlg?.querySelector('[data-role="clear-confirm-body"]');
+    if (!dlg || !bodyEl) return;
+
+    const state = this._resolveEffectiveState();
+    const activeCount = Array.isArray(state.group_chat) ? state.group_chat.length : 0;
+    const hiddenCount = Number(state.dismissed_count) || 0;
+    const totalCount = activeCount + hiddenCount;
+
+    bodyEl.replaceChildren();
+    const warnBox = document.createElement("div");
+    warnBox.className = "confirm-warning-box";
+    const copy = document.createElement("div");
+    const countPhrase =
+      totalCount === 1 ? "1 message" : `${totalCount} messages`;
+    copy.textContent =
+      `This will clear ${countPhrase} from the shared Household Group Chat and post a fresh opening greeting. ` +
+      "You can undo immediately after clearing from the confirmation banner.";
+    warnBox.append(createIcon("mdi:alert-outline"), copy);
+    bodyEl.appendChild(warnBox);
+
+    this._haptic("warning");
+    this._openModalDialog(dlg);
+  }
+
+  async _executeConfirmedClearChat() {
+    const res = await this._invokeBackendAction("clear_chat_history", {});
+    if (res) {
+      this._stickToTop = true;
+      this._showHiddenMessages = false;
+      this._scrollToLatestMessage();
+      const clearedCount = Number(res.meta?.cleared_count) || 0;
+      const summary =
+        clearedCount > 0
+          ? `Cleared ${clearedCount} group chat ${clearedCount === 1 ? "message" : "messages"}.`
+          : "Cleared group chat history.";
+      this._showTransientBanner(summary, "info", {
+        undoLabel: "Undo Clear Group Chat",
+        onUndo: () => {
+          this._handleUndoClearChat();
+        },
+      });
+    }
+  }
+
+  async _handleUndoClearChat() {
+    this._clearTransientBanner();
+    const res = await this._invokeBackendAction("undo_clear_chat_history", {});
+    if (res) {
+      this._stickToTop = true;
+      this._scrollToLatestMessage();
+      this._showTransientBanner("Restored cleared group chat history.", "success");
+    }
+  }
+
+  async _handleDismissMessage(msg, displayName) {
+    const msgId = String(msg?.id || "").trim();
+    if (!msgId) return;
+    const res = await this._invokeBackendAction("dismiss_chat_message", {
+      message_id: msgId,
+    });
+    if (res && this._canCurrentUserAccess("unhide_messages_access")) {
+      this._showTransientBanner(`Hidden message from ${displayName}.`, "info", {
+        undoLabel: `Unhide message from ${displayName}`,
+        onUndo: () => {
+          this._handleRestoreMessage(msgId, displayName);
+        },
+        durationMs: 8000,
+      });
+    }
+  }
+
+  async _handleRestoreMessage(messageId, displayName = "") {
+    const msgId = String(messageId || "").trim();
+    if (!msgId) return;
+    this._clearTransientBanner();
+    const res = await this._invokeBackendAction("restore_chat_message", {
+      message_id: msgId,
+    });
+    if (res) {
+      this._showTransientBanner(
+        displayName ? `Restored message from ${displayName}.` : "Restored hidden message.",
+        "success"
+      );
+    }
+  }
+
+  async _handleRestoreAllMessages() {
+    this._clearTransientBanner();
+    const res = await this._invokeBackendAction("restore_chat_message", {
+      restore_all: true,
+    });
+    if (res) {
+      this._showHiddenMessages = false;
+      const count = Number(res.meta?.restored_count) || 0;
+      this._showTransientBanner(
+        count > 0
+          ? `Unhid ${count} hidden ${count === 1 ? "message" : "messages"}.`
+          : "All hidden messages restored.",
+        "success"
+      );
+    }
+  }
+
+  _buildCastToggleBtn(castTotal, activeTotal) {
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "icon-action-btn";
+    toggleBtn.dataset.role = "toggle-cast";
+    toggleBtn.dataset.haptic = "light";
+    toggleBtn.dataset.active = String(Boolean(this._castExpanded));
+    toggleBtn.dataset.focusKey = "toolbar:toggle-cast";
+    toggleBtn.setAttribute("aria-expanded", String(Boolean(this._castExpanded)));
+    toggleBtn.setAttribute("aria-controls", "hc-cast-grid");
+    const labelStr = this._castExpanded
+      ? "Hide Selected Entities"
+      : `Show Selected Entities (${castTotal} · ${activeTotal} active)`;
+    toggleBtn.title = labelStr;
+    toggleBtn.setAttribute("aria-label", labelStr);
+    toggleBtn.appendChild(
+      createIcon(this._castExpanded ? "mdi:chevron-up" : "mdi:chevron-down")
+    );
+    toggleBtn.addEventListener("click", () => {
+      this._castExpanded = !this._castExpanded;
+      this._renderContent();
+    });
+    return toggleBtn;
+  }
+
+  _buildHiddenToggleBtn(hiddenCount) {
+    const hidBtn = document.createElement("button");
+    hidBtn.type = "button";
+    hidBtn.className = "icon-action-btn";
+    hidBtn.dataset.role = "toggle-hidden-chat";
+    hidBtn.dataset.haptic = "light";
+    hidBtn.dataset.active = String(Boolean(this._showHiddenMessages));
+    hidBtn.dataset.focusKey = "toolbar:toggle-hidden";
+    hidBtn.setAttribute("aria-pressed", String(Boolean(this._showHiddenMessages)));
+    const labelStr = this._showHiddenMessages
+      ? "Hide Hidden Chat Messages"
+      : `Show ${hiddenCount} Hidden Chat ${hiddenCount === 1 ? "Message" : "Messages"}`;
+    hidBtn.title = labelStr;
+    hidBtn.setAttribute("aria-label", labelStr);
+    hidBtn.appendChild(
+      createIcon(this._showHiddenMessages ? "mdi:eye-outline" : "mdi:eye-off-outline")
+    );
+    const pip = document.createElement("span");
+    pip.className = "icon-count-pip";
+    pip.textContent = String(hiddenCount);
+    hidBtn.appendChild(pip);
+    hidBtn.addEventListener("click", () => {
+      this._showHiddenMessages = !this._showHiddenMessages;
+      this._renderContent();
+    });
+    return hidBtn;
   }
 
   _renderContent() {
@@ -4931,10 +7227,10 @@ class HomeChronicleCard extends HTMLElement {
     const activeEl = this.shadowRoot.activeElement;
     let capturedFocusKey = "";
     if (activeEl && typeof activeEl.closest === "function") {
-      const inSetupOrDrawer = activeEl.closest(
-        '[data-role="setup-modal"], [data-role="settings-drawer"]'
+      const inModalOrDrawer = activeEl.closest(
+        '[data-role="setup-modal"], [data-role="suggest-cast-modal"], [data-role="cast-member-modal"], [data-role="clear-confirm-modal"], [data-role="settings-drawer"]'
       );
-      if (!inSetupOrDrawer) {
+      if (!inModalOrDrawer) {
         const focusOwner = activeEl.closest("[data-focus-key]");
         if (focusOwner && focusOwner.dataset.focusKey) {
           capturedFocusKey = focusOwner.dataset.focusKey;
@@ -4949,14 +7245,52 @@ class HomeChronicleCard extends HTMLElement {
     const rawChat = Array.isArray(state.group_chat) ? state.group_chat : [];
     const hideRoasts = Boolean(this._config.hide_roasts);
     const maxChat = Math.max(10, Math.min(50, Number(this._config.max_chat_messages) || 30));
-    const visibleChat = rawChat
-      .filter((m) => m && !m.dismissed && (!hideRoasts || !m.is_roast))
-      .slice(-maxChat);
     const castMembers = this._resolveLiveCastMembers(setup);
     const isAdmin = this._isCurrentUserAdmin();
 
-    // 1. Render Household Header & MDI-First Action Toolbar
+    const canViewCastGrid =
+      this._canCurrentUserAccess("cast_grid_access") && castMembers.length > 0;
+    if (!canViewCastGrid && this._castExpanded) {
+      this._castExpanded = false;
+    }
+    const canCleanSweep = this._canCurrentUserAccess("clean_sweep_access");
+    const canHideMessages = this._canCurrentUserAccess("hide_messages_access");
+    const canUnhideMessages = this._canCurrentUserAccess("unhide_messages_access");
+
+    const dismissedChat = canUnhideMessages && Array.isArray(state.dismissed_chat)
+      ? state.dismissed_chat.filter((m) => m && (!hideRoasts || !m.is_roast))
+      : [];
+    const hiddenCount = dismissedChat.length;
+    if (hiddenCount === 0 && this._showHiddenMessages) {
+      this._showHiddenMessages = false;
+    }
+
+    const activeFiltered = rawChat.filter(
+      (m) => m && !m.dismissed && (!hideRoasts || !m.is_roast)
+    );
+    let combinedChronological = activeFiltered;
+    if (this._showHiddenMessages && hiddenCount > 0) {
+      const merged = [
+        ...activeFiltered.map((m, idx) => ({ ...m, _dismissed: false, _ord: m.seq ?? idx })),
+        ...dismissedChat.map((m, idx) => ({
+          ...m,
+          _dismissed: true,
+          _ord: m.seq ?? activeFiltered.length + idx,
+        })),
+      ];
+      merged.sort((a, b) => Number(a._ord) - Number(b._ord));
+      combinedChronological = merged;
+    }
+    const visibleChat = combinedChronological.slice(-maxChat);
+
+    const castTotal = castMembers.length || Number(house.cast_count) || 0;
+    const activeTotal = castMembers.length
+      ? castMembers.filter((c) => c && c.is_active).length
+      : Number(house.active_cast_count) || 0;
+
+    // 1. Render Household Header & MDI-First Action Toolbar (Zero Extra Mini Settings Buttons)
     const headerEl = this.shadowRoot.querySelector('[data-role="hero-header"]');
+    const subToolbarEl = this.shadowRoot.querySelector('[data-role="sub-toolbar"]');
     if (headerEl) {
       headerEl.hidden = !this._config.show_header;
       headerEl.replaceChildren();
@@ -4986,10 +7320,6 @@ class HomeChronicleCard extends HTMLElement {
 
         const subtitle = document.createElement("div");
         subtitle.className = "house-subtitle";
-        const castTotal = castMembers.length || Number(house.cast_count) || 0;
-        const activeTotal = castMembers.length
-          ? castMembers.filter((c) => c && c.is_active).length
-          : Number(house.active_cast_count) || 0;
         const houseNameStr = String(house.name || "The House");
         subtitle.textContent = `${houseNameStr} · ${castTotal} personalities · ${activeTotal} active`;
 
@@ -5009,42 +7339,27 @@ class HomeChronicleCard extends HTMLElement {
           personaPill.append(createIcon(HOUSE_AVATAR_ICON), personaSpan);
           controlsWrap.appendChild(personaPill);
 
-          const modeEl = document.createElement(isAdmin ? "button" : "span");
-          if (isAdmin) {
-            modeEl.type = "button";
-            modeEl.className = "mode-pill-btn";
-            modeEl.dataset.haptic = "light";
-            modeEl.dataset.focusKey = "hero-mode";
-            modeEl.addEventListener("click", () => this._openSetupModal());
-          } else {
-            modeEl.className = "meta-pill";
-          }
-
+          const modeEl = document.createElement("span");
+          modeEl.className = "meta-pill";
           if (house.operating_mode === "full") {
             const rem = Number(budget.remaining ?? 0);
             const cap = Number(budget.daily_cap ?? 40);
-            const labelStr = isAdmin
-              ? `Assist / LLM (${rem}/${cap} calls left) — Configure Cast & AI`
-              : `Assist / LLM (${rem}/${cap} calls left)`;
-            modeEl.title = labelStr;
-            if (isAdmin) modeEl.setAttribute("aria-label", labelStr);
+            modeEl.dataset.tone = rem > 0 ? "active" : "idle";
+            modeEl.title = `Assist / LLM (${rem}/${cap} calls left today)`;
             const bSpan = document.createElement("span");
             bSpan.textContent = `AI · ${rem}/${cap}`;
             modeEl.append(createIcon("mdi:lightning-bolt-outline"), bSpan);
           } else {
-            const labelStr = isAdmin
-              ? "Built-in Local Banter — Tap to Pick Cast or Connect Assist / Ollama"
-              : "Built-in Local Banter";
-            modeEl.title = labelStr;
-            if (isAdmin) modeEl.setAttribute("aria-label", labelStr);
+            modeEl.title = "Built-in Local Banter";
             const bSpan = document.createElement("span");
             bSpan.textContent = "Local";
-            modeEl.append(
-              createIcon(isAdmin ? "mdi:tune-variant" : "mdi:shield-check-outline"),
-              bSpan
-            );
+            modeEl.append(createIcon("mdi:shield-check-outline"), bSpan);
           }
           controlsWrap.appendChild(modeEl);
+        }
+
+        if (canViewCastGrid) {
+          controlsWrap.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
         }
 
         const nudgeBtn = document.createElement("button");
@@ -5059,126 +7374,222 @@ class HomeChronicleCard extends HTMLElement {
         });
         controlsWrap.appendChild(nudgeBtn);
 
-        if (isAdmin) {
+        if (canUnhideMessages && hiddenCount > 0) {
+          controlsWrap.appendChild(this._buildHiddenToggleBtn(hiddenCount));
+        }
+
+        if (canCleanSweep) {
           const clearBtn = document.createElement("button");
           clearBtn.type = "button";
           clearBtn.className = "icon-action-btn";
-          clearBtn.dataset.haptic = "heavy";
           clearBtn.dataset.focusKey = "toolbar:clear";
           clearBtn.title = "Clear Group Chat History";
           clearBtn.setAttribute("aria-label", "Clear Group Chat History");
           clearBtn.appendChild(createIcon("mdi:broom"));
           clearBtn.addEventListener("click", () => {
-            this._handleClearChat();
+            this._openClearConfirmModal();
           });
-
-          const setupBtn = document.createElement("button");
-          setupBtn.type = "button";
-          setupBtn.className = "icon-action-btn";
-          setupBtn.dataset.haptic = "light";
-          setupBtn.dataset.focusKey = "toolbar:setup";
-          setupBtn.title = "Manage 10–20 Cast Personalities & AI Setup";
-          setupBtn.setAttribute("aria-label", "Open Household Cast and AI Setup");
-          setupBtn.appendChild(createIcon("mdi:tune-variant"));
-          setupBtn.addEventListener("click", () => {
-            this._openSetupModal();
-          });
-
-          controlsWrap.append(clearBtn, setupBtn);
+          controlsWrap.appendChild(clearBtn);
         }
 
         headerEl.append(titleGroup, controlsWrap);
       }
     }
 
-    // 2. Render Live Cast Presence Bar
-    const castBarWrap = this.shadowRoot.querySelector('[data-role="cast-bar-wrap"]');
-    if (castBarWrap) {
-      const showCast = Boolean(this._config.show_cast_bar) && castMembers.length > 0;
-      castBarWrap.hidden = !showCast;
-      castBarWrap.replaceChildren();
-      if (showCast) {
-        const strip = document.createElement("div");
-        strip.className = "cast-strip";
-        const sortedCast = [...castMembers].sort(
-          (a, b) => Number(Boolean(b?.is_active)) - Number(Boolean(a?.is_active))
-        );
-        for (const member of sortedCast) {
-          const chip = document.createElement("button");
-          chip.type = "button";
-          chip.className = "cast-chip";
-          chip.dataset.haptic = "light";
-          chip.dataset.active = String(Boolean(member.is_active));
-          chip.dataset.focusKey = `cast:${String(member.entity_id)}`;
-          const accent = String(member.accent_color || "").trim();
-          if (HEX_COLOR_RE.test(accent)) {
-            chip.style.setProperty("--avatar-accent", accent);
-          }
-          const liveStr = String(member.live_status || member.state || "");
-          chip.title = `${String(member.name)} (${String(member.role || "Appliance")}) — ${liveStr}`;
-          chip.setAttribute(
-            "aria-label",
-            `Inspect ${String(member.name)}: ${liveStr || "idle"}`
-          );
-
-          const dot = document.createElement("span");
-          dot.className = "cast-chip-dot";
-          dot.appendChild(createIcon(member.avatar || "mdi:robot-happy-outline"));
-          if (member.is_active) {
-            const pip = document.createElement("span");
-            pip.className = "cast-live-pip";
-            dot.appendChild(pip);
-          }
-
-          const nm = document.createElement("span");
-          nm.textContent = String(member.name || member.entity_id);
-          chip.append(dot, nm);
-
-          if (liveStr && liveStr !== "unknown") {
-            const stSpan = document.createElement("span");
-            stSpan.className = "cast-chip-state";
-            stSpan.textContent = `· ${liveStr}`;
-            chip.appendChild(stSpan);
-          }
-
-          chip.addEventListener("click", () => {
-            dispatchHaMoreInfo(this, String(member.entity_id));
-          });
-          strip.appendChild(chip);
+    if (subToolbarEl) {
+      subToolbarEl.replaceChildren();
+      const needSubToolbar =
+        !this._config.show_header &&
+        (canViewCastGrid || (canUnhideMessages && hiddenCount > 0) || canCleanSweep);
+      subToolbarEl.hidden = !needSubToolbar;
+      if (needSubToolbar) {
+        if (canViewCastGrid) {
+          subToolbarEl.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
         }
-        castBarWrap.appendChild(strip);
+        if (canUnhideMessages && hiddenCount > 0) {
+          subToolbarEl.appendChild(this._buildHiddenToggleBtn(hiddenCount));
+        }
+        if (canCleanSweep) {
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "icon-action-btn";
+          clearBtn.dataset.focusKey = "toolbar:clear";
+          clearBtn.title = "Clear Group Chat History";
+          clearBtn.setAttribute("aria-label", "Clear Group Chat History");
+          clearBtn.appendChild(createIcon("mdi:broom"));
+          clearBtn.addEventListener("click", () => {
+            this._openClearConfirmModal();
+          });
+          subToolbarEl.appendChild(clearBtn);
+        }
       }
     }
 
-    // 3. Status Banner
+    // 2. Render Collapsible Top Cast Entity Grid (Hidden by Default, Status-Colored Pills, Zero Status Text)
+    const castBarWrap = this.shadowRoot.querySelector('[data-role="cast-bar-wrap"]');
+    if (castBarWrap) {
+      const showCastGrid = Boolean(canViewCastGrid && this._castExpanded);
+      castBarWrap.hidden = !showCastGrid;
+      castBarWrap.replaceChildren();
+      if (showCastGrid) {
+        const grid = document.createElement("div");
+        grid.className = "cast-grid";
+        grid.id = "hc-cast-grid";
+        grid.setAttribute("role", "region");
+        grid.setAttribute("aria-label", "Selected Group Chat Entities");
+
+        const sortedCast = [...castMembers].sort((a, b) => {
+          const actDiff = Number(Boolean(b?.is_active)) - Number(Boolean(a?.is_active));
+          if (actDiff !== 0) return actDiff;
+          return String(a?.name || a?.entity_id || "").localeCompare(
+            String(b?.name || b?.entity_id || "")
+          );
+        });
+
+        for (const member of sortedCast) {
+          const rawStateLow = String(member.state || "").trim().toLowerCase();
+          const liveStr = String(member.live_status || member.state || "").trim();
+          const isUnavailable =
+            rawStateLow === "unavailable" ||
+            rawStateLow === "unknown" ||
+            liveStr.toLowerCase() === "offline";
+          const statusKind = member.is_active
+            ? "active"
+            : isUnavailable
+              ? "unavailable"
+              : "idle";
+
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "cast-pill";
+          pill.dataset.haptic = "light";
+          pill.dataset.status = statusKind;
+          pill.dataset.focusKey = `cast:${String(member.entity_id)}`;
+          const displayMemberName = String(member.name || member.entity_id);
+          const tooltipStatus = liveStr || statusKind;
+          pill.title = `${displayMemberName} (${String(member.role || "Appliance")}) — ${tooltipStatus}`;
+          pill.setAttribute(
+            "aria-label",
+            `Inspect ${displayMemberName}: ${tooltipStatus}`
+          );
+
+          const nm = document.createElement("span");
+          nm.className = "cast-pill-name";
+          nm.textContent = displayMemberName;
+          pill.append(createIcon(member.avatar || "mdi:robot-happy-outline"), nm);
+
+          pill.addEventListener("click", () => {
+            dispatchHaMoreInfo(this, String(member.entity_id));
+          });
+          grid.appendChild(pill);
+        }
+        castBarWrap.appendChild(grid);
+      }
+    }
+
+    // 3. Status Banner (with Optional Undo Action)
     const bannerEl = this.shadowRoot.querySelector('[data-role="status-banner"]');
     if (bannerEl) {
       bannerEl.hidden = !this._statusBannerText;
       bannerEl.dataset.tone = this._statusBannerTone || "info";
-      bannerEl.textContent = this._statusBannerText;
+      bannerEl.replaceChildren();
+      if (this._statusBannerText) {
+        const txtSpan = document.createElement("span");
+        txtSpan.className = "status-banner-text";
+        txtSpan.textContent = this._statusBannerText;
+        bannerEl.appendChild(txtSpan);
+
+        if (typeof this._statusBannerUndoFn === "function") {
+          const undoHandler = this._statusBannerUndoFn;
+          const undoLbl = this._statusBannerUndoLabel || "Undo";
+          const undoBtn = document.createElement("button");
+          undoBtn.type = "button";
+          undoBtn.className = "banner-undo-btn";
+          undoBtn.dataset.role = "banner-undo";
+          undoBtn.dataset.haptic = "light";
+          undoBtn.dataset.focusKey = "banner:undo";
+          undoBtn.title = undoLbl;
+          undoBtn.setAttribute("aria-label", undoLbl);
+          undoBtn.appendChild(createIcon("mdi:undo"));
+          undoBtn.addEventListener("click", () => {
+            undoHandler();
+          });
+          bannerEl.appendChild(undoBtn);
+        }
+      }
     }
 
-    // 4. Chronological Group Chat Feed (Oldest -> Newest at Bottom)
+    // 4. Reverse-Chronological Group Chat Feed (Newest Threads on Top -> Oldest at Bottom)
     const feedEl = this.shadowRoot.querySelector('[data-role="chat-feed"]');
     if (!feedEl) return;
-    const wasNearBottom =
-      !this._initialScrollDone ||
-      this._stickToBottom ||
-      feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight <= 72;
+    const wasNearTop =
+      !this._initialScrollDone || this._stickToTop || feedEl.scrollTop <= 72;
     const prevScrollTop = feedEl.scrollTop;
+    let scrollAnchorId = "";
+    let scrollAnchorViewportTop = 0;
+    if (!wasNearTop) {
+      const feedTop = feedEl.getBoundingClientRect().top;
+      const msgEls = feedEl.querySelectorAll(".chat-msg[data-msg-id]");
+      for (const el of msgEls) {
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom > feedTop && el.dataset.msgId) {
+          scrollAnchorId = el.dataset.msgId;
+          scrollAnchorViewportTop = rect.top - feedTop;
+          break;
+        }
+      }
+    }
 
     feedEl.replaceChildren();
 
     const bannerDismissed =
-      this._localBannerDismissed || Boolean(setup.setup_banner_dismissed);
+      this._localBannerDismissed ||
+      readLocalSetupBannerDismissed() ||
+      Boolean(setup.setup_banner_dismissed);
+    if (bannerDismissed && !this._localBannerDismissed) {
+      this._localBannerDismissed = true;
+    }
+    const isLiveHaPendingHydration = Boolean(
+      this._hass &&
+        typeof this._hass.callWS === "function" &&
+        !this._backendHydrated &&
+        !this._wsHydrationSettled
+    );
     const castCount = Number(house.cast_count ?? castMembers.length) || 0;
     if (
+      !isLiveHaPendingHydration &&
       isAdmin &&
       this._config.show_setup_banner !== false &&
       !bannerDismissed &&
       (house.operating_mode !== "full" || castCount < 6)
     ) {
       feedEl.appendChild(this._buildOnboardingCallout(house, castCount));
+    }
+
+    if (this._showHiddenMessages && canUnhideMessages && hiddenCount > 0) {
+      const modBar = document.createElement("div");
+      modBar.className = "hidden-moderation-bar";
+      const modCopy = document.createElement("div");
+      modCopy.className = "hidden-moderation-copy";
+      const modTxt = document.createElement("span");
+      modTxt.textContent = `Showing ${hiddenCount} hidden ${hiddenCount === 1 ? "message" : "messages"}`;
+      modCopy.append(createIcon("mdi:eye-outline"), modTxt);
+
+      const restoreAllBtn = document.createElement("button");
+      restoreAllBtn.type = "button";
+      restoreAllBtn.className = "icon-action-btn subtle";
+      restoreAllBtn.dataset.role = "restore-all-hidden";
+      restoreAllBtn.dataset.haptic = "light";
+      restoreAllBtn.dataset.focusKey = "chat:restore-all";
+      restoreAllBtn.title = "Unhide All Hidden Messages";
+      restoreAllBtn.setAttribute("aria-label", "Unhide All Hidden Messages");
+      restoreAllBtn.appendChild(createIcon("mdi:eye-check-outline"));
+      restoreAllBtn.addEventListener("click", () => {
+        this._handleRestoreAllMessages();
+      });
+
+      modBar.append(modCopy, restoreAllBtn);
+      feedEl.appendChild(modBar);
     }
 
     if (visibleChat.length === 0) {
@@ -5188,7 +7599,9 @@ class HomeChronicleCard extends HTMLElement {
       left.className = "empty-note-left";
       const txt = document.createElement("span");
       txt.textContent =
-        "The household chat is quiet — tap the chat-plus icon above to spark a live appliance roll call!";
+        hiddenCount > 0 && canUnhideMessages
+          ? `All current messages are hidden (${hiddenCount}) — tap the eye icon above to view or unhide them.`
+          : "The household chat is quiet — tap the chat-plus icon above to spark a live appliance roll call!";
       left.append(createIcon("mdi:forum-outline"), txt);
       empty.appendChild(left);
       feedEl.appendChild(empty);
@@ -5208,6 +7621,7 @@ class HomeChronicleCard extends HTMLElement {
           });
         }
       }
+      threads.reverse();
 
       for (const thread of threads) {
         const threadEl = document.createElement("div");
@@ -5230,28 +7644,51 @@ class HomeChronicleCard extends HTMLElement {
         }
 
         for (const msg of thread.messages) {
-          threadEl.appendChild(this._buildChatMessageRow(msg, house));
+          threadEl.appendChild(
+            this._buildChatMessageRow(msg, house, {
+              canHideMessages,
+              canUnhideMessages,
+            })
+          );
         }
         feedEl.appendChild(threadEl);
       }
     }
 
-    const nextTailId = visibleChat.length
-      ? String(visibleChat[visibleChat.length - 1]?.id || "")
-      : "";
-    const hasNewTail = nextTailId !== this._lastChatTailId;
-    this._lastChatTailId = nextTailId;
+    const newestMsg = visibleChat.length ? visibleChat[visibleChat.length - 1] : null;
+    const nextHeadId = newestMsg ? String(newestMsg.id || "") : "";
+    const hasNewHead = nextHeadId !== this._lastChatHeadId;
+    this._lastChatHeadId = nextHeadId;
     this._lastRenderedStateSig = this._computeVisibleRenderSignature(state);
 
     const jumpBtn = this.shadowRoot.querySelector('[data-role="jump-latest"]');
-    if (wasNearBottom) {
+    if (wasNearTop) {
       this._initialScrollDone = true;
-      this._stickToBottom = true;
+      this._stickToTop = true;
       this._scrollToLatestMessage();
       if (jumpBtn) jumpBtn.hidden = true;
     } else {
-      feedEl.scrollTop = prevScrollTop;
-      if (hasNewTail && jumpBtn) {
+      let restoredAnchor = false;
+      if (scrollAnchorId) {
+        const escapedId =
+          typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(scrollAnchorId)
+            : scrollAnchorId.replace(/"/g, '\\"');
+        const anchoredEl = feedEl.querySelector(`.chat-msg[data-msg-id="${escapedId}"]`);
+        if (anchoredEl) {
+          const newViewportTop =
+            anchoredEl.getBoundingClientRect().top - feedEl.getBoundingClientRect().top;
+          feedEl.scrollTop = Math.max(
+            0,
+            feedEl.scrollTop + (newViewportTop - scrollAnchorViewportTop)
+          );
+          restoredAnchor = true;
+        }
+      }
+      if (!restoredAnchor) {
+        feedEl.scrollTop = prevScrollTop;
+      }
+      if (hasNewHead && jumpBtn) {
         jumpBtn.hidden = false;
       }
     }
@@ -5272,11 +7709,18 @@ class HomeChronicleCard extends HTMLElement {
     }
   }
 
-  _buildChatMessageRow(msg, house) {
+  _buildChatMessageRow(msg, house, { canHideMessages = false, canUnhideMessages = false } = {}) {
     const isEntity = msg.sender_type === "entity" && Boolean(msg.sender_entity);
+    const isDismissed = Boolean(msg._dismissed || msg.dismissed);
     const row = document.createElement("div");
     row.className = "chat-msg";
+    if (msg.id) {
+      row.dataset.msgId = String(msg.id);
+    }
     row.dataset.sender = isEntity ? "entity" : "chronicle";
+    if (isDismissed) {
+      row.dataset.dismissed = "true";
+    }
 
     const accent = String(msg.accent_color || "").trim();
     if (HEX_COLOR_RE.test(accent)) {
@@ -5362,7 +7806,20 @@ class HomeChronicleCard extends HTMLElement {
     timeEl.textContent = formatShortTimestamp(msg.ts);
     rightMeta.appendChild(timeEl);
 
-    if (msg.id) {
+    if (msg.id && isDismissed && canUnhideMessages) {
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "icon-action-btn subtle";
+      restoreBtn.dataset.haptic = "light";
+      restoreBtn.dataset.focusKey = `chat-restore:${String(msg.id)}`;
+      restoreBtn.title = "Unhide Message";
+      restoreBtn.setAttribute("aria-label", `Unhide message from ${displayName}`);
+      restoreBtn.appendChild(createIcon("mdi:eye-outline"));
+      restoreBtn.addEventListener("click", () => {
+        this._handleRestoreMessage(String(msg.id), displayName);
+      });
+      rightMeta.appendChild(restoreBtn);
+    } else if (msg.id && !isDismissed && canHideMessages) {
       const dismissBtn = document.createElement("button");
       dismissBtn.type = "button";
       dismissBtn.className = "icon-action-btn subtle";
@@ -5372,9 +7829,7 @@ class HomeChronicleCard extends HTMLElement {
       dismissBtn.setAttribute("aria-label", `Hide message from ${displayName}`);
       dismissBtn.appendChild(createIcon("mdi:eye-off-outline"));
       dismissBtn.addEventListener("click", () => {
-        this._invokeBackendAction("dismiss_chat_message", {
-          message_id: String(msg.id),
-        });
+        this._handleDismissMessage(msg, displayName);
       });
       rightMeta.appendChild(dismissBtn);
     }
@@ -5404,22 +7859,12 @@ class HomeChronicleCard extends HTMLElement {
         : `${castCount} appliance ${noun} in the chat`;
     span.textContent =
       house.operating_mode === "full"
-        ? `${countLabel} — tap tune to pick ~10–20 major household devices for richer group banter.`
-        : `${countLabel} — tap tune to pick 10–20 cast devices or connect Ollama / Home Assistant Assist.`;
+        ? `${countLabel} — open Card Settings (top-right gear) → Manage Cast Personalities & AI to pick ~10–20 household devices.`
+        : `${countLabel} — open Card Settings (top-right gear) → Manage Cast Personalities & AI to pick 10–20 cast devices or connect Ollama / Home Assistant Assist.`;
     copy.append(createIcon("mdi:account-group-outline"), span);
 
     const actions = document.createElement("div");
     actions.className = "onboarding-actions";
-
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "icon-action-btn subtle";
-    openBtn.dataset.haptic = "light";
-    openBtn.dataset.focusKey = "onboarding:setup";
-    openBtn.title = "Open Household Cast & AI Setup";
-    openBtn.setAttribute("aria-label", "Open Household Cast and AI Setup");
-    openBtn.appendChild(createIcon("mdi:tune-variant"));
-    openBtn.addEventListener("click", () => this._openSetupModal());
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -5431,11 +7876,18 @@ class HomeChronicleCard extends HTMLElement {
     closeBtn.appendChild(createIcon("mdi:close"));
     closeBtn.addEventListener("click", () => {
       this._localBannerDismissed = true;
+      writeLocalSetupBannerDismissed(true);
+      if (this._chronicleState?.setup) {
+        this._chronicleState.setup.setup_banner_dismissed = true;
+      }
+      if (lastHydratedChronicleSnapshot?.setup) {
+        lastHydratedChronicleSnapshot.setup.setup_banner_dismissed = true;
+      }
       this._invokeBackendAction("dismiss_setup_banner", { dismissed: true });
       this._renderContent();
     });
 
-    actions.append(openBtn, closeBtn);
+    actions.appendChild(closeBtn);
     box.append(copy, actions);
     return box;
   }
@@ -5512,12 +7964,17 @@ class HomeChronicleCard extends HTMLElement {
   _handleLiveEditorConfigChanged(event) {
     event.stopPropagation();
     const updated = event.detail?.config;
+    const isResetToDefaults = Boolean(event.detail?.resetToDefaults);
     if (!updated || typeof updated !== "object") return;
 
     const cardId = this._config?.card_id || updated.card_id || "default";
     const isAdmin = this._isCurrentUserAdmin();
     const currentlyLocked = Boolean(this._config?.admin_lock);
     const prevLock = currentlyLocked;
+    const prevPolicies = {};
+    for (const pKey of ACCESS_POLICY_KEYS) {
+      prevPolicies[pKey] = this._resolveEffectiveAccessPolicy(pKey);
+    }
 
     if (!isAdmin && currentlyLocked) {
       if (!HAS_USER_SPECIFIC_SETTINGS) {
@@ -5532,42 +7989,86 @@ class HomeChronicleCard extends HTMLElement {
         type: `custom:${CARD_TAG}`,
         card_id: cardId,
       };
+      for (const pKey of ACCESS_POLICY_KEYS) {
+        this._config[pKey] = prevPolicies[pKey];
+      }
+    } else if (!isAdmin) {
+      const safeNonAdminUpdates = sanitizeOverrideForCaller(updated, false, false);
+      this._config = {
+        ...deepClone(this._baseConfig || DEFAULT_CONFIG),
+        ...safeNonAdminUpdates,
+        admin_lock: currentlyLocked,
+        type: `custom:${CARD_TAG}`,
+        card_id: cardId,
+      };
+      for (const pKey of ACCESS_POLICY_KEYS) {
+        this._config[pKey] = prevPolicies[pKey];
+      }
     } else {
       this._config = {
         ...deepClone(DEFAULT_CONFIG),
         ...stripUnknownConfigKeys(updated),
-        admin_lock: isAdmin ? Boolean(updated.admin_lock) : currentlyLocked,
+        admin_lock: Boolean(updated.admin_lock),
         type: `custom:${CARD_TAG}`,
         card_id: cardId,
       };
     }
-
-    this._applyConfigToView();
 
     const now = Date.now();
     this._localOverrideUpdatedAt = now;
     if (isAdmin) {
       const nextAdminLock = Boolean(this._config.admin_lock);
       writeLocalAdminLockOverride(cardId, nextAdminLock, this._baseSig, now);
+
+      const nextPolicies = {};
+      let policiesChanged = false;
+      for (const pKey of ACCESS_POLICY_KEYS) {
+        nextPolicies[pKey] = normalizeAccessPolicy(this._config[pKey], DEFAULT_CONFIG[pKey]);
+        if (nextPolicies[pKey] !== prevPolicies[pKey]) {
+          policiesChanged = true;
+        }
+      }
+
       if (
-        nextAdminLock !== prevLock &&
+        (isResetToDefaults || nextAdminLock !== prevLock || policiesChanged) &&
         cardId !== "__forge_admin_lock_probe" &&
         this._hass &&
         typeof this._hass.callWS === "function"
       ) {
-        this._pendingAdminLockValue = nextAdminLock;
+        const wsPayload = {};
+        if (isResetToDefaults) {
+          wsPayload.reset_admin_lock_override = true;
+          wsPayload.reset_access_policies_override = true;
+          wsPayload.is_reset_to_defaults = true;
+          wsPayload.admin_lock = nextAdminLock;
+          Object.assign(wsPayload, nextPolicies);
+        } else {
+          if (nextAdminLock !== prevLock) {
+            wsPayload.admin_lock = nextAdminLock;
+          }
+          if (policiesChanged) {
+            Object.assign(wsPayload, nextPolicies);
+          }
+        }
+        if (nextAdminLock !== prevLock || isResetToDefaults) {
+          this._pendingAdminLockValue = nextAdminLock;
+        }
+        if (policiesChanged || isResetToDefaults) {
+          this._pendingAccessPolicies = { ...nextPolicies };
+        }
         Promise.resolve(
           this._hass.callWS({
             type: `${DOMAIN}/mutate`,
             action: "update_global_settings",
-            payload: { admin_lock: nextAdminLock },
-            op_id: `admin_lock_${now}_${Math.random().toString(36).slice(2, 7)}`,
+            payload: wsPayload,
+            op_id: `admin_settings_${now}_${Math.random().toString(36).slice(2, 7)}`,
           })
         )
           .then((res) => {
             if (this._pendingAdminLockValue === nextAdminLock) {
               this._pendingAdminLockValue = null;
             }
+            this._pendingAccessPolicies = null;
             if (res && res.state && res.state.house) {
               this._handleIncomingBackendState(res.state);
             }
@@ -5576,9 +8077,12 @@ class HomeChronicleCard extends HTMLElement {
             if (this._pendingAdminLockValue === nextAdminLock) {
               this._pendingAdminLockValue = null;
             }
+            this._pendingAccessPolicies = null;
           });
       }
     }
+
+    this._applyConfigToView();
     writeLocalConfigOverride(cardId, this._config, this._baseSig, now);
 
     if (this._saveDebounceTimer) {
@@ -5674,10 +8178,21 @@ class HomeChronicleCard extends HTMLElement {
         const isAdmin = this._isCurrentUserAdmin();
         const effectiveLock = this._resolveEffectiveAdminLock(cardId, false);
         const safeRemote = sanitizeOverrideForCaller(remoteEnv.config, effectiveLock, isAdmin);
+        const remoteGlobal = this._chronicleState?.global_settings;
+        const lockControlledByBackend =
+          cardId !== "__forge_admin_lock_probe" &&
+          (typeof this._pendingAdminLockValue === "boolean" ||
+            remoteGlobal?.admin_lock_overridden === true);
         const nextLock =
-          isAdmin && typeof safeRemote.admin_lock === "boolean"
+          !lockControlledByBackend && isAdmin && typeof safeRemote.admin_lock === "boolean"
             ? safeRemote.admin_lock
             : effectiveLock;
+        const policiesControlledByBackend =
+          cardId !== "__forge_admin_lock_probe" &&
+          (Boolean(this._pendingAccessPolicies) ||
+            this._backendHydrated ||
+            remoteGlobal?.access_policies_overridden === true ||
+            remoteGlobal?.access_policies_configured === true);
         this._localOverrideUpdatedAt = remoteEnv.updated_at;
         this._config = {
           ...deepClone(this._baseConfig || DEFAULT_CONFIG),
@@ -5686,7 +8201,13 @@ class HomeChronicleCard extends HTMLElement {
           type: `custom:${CARD_TAG}`,
           card_id: cardId,
         };
-        if (isAdmin) {
+        for (const pKey of ACCESS_POLICY_KEYS) {
+          this._config[pKey] =
+            !policiesControlledByBackend && isAdmin
+              ? normalizeAccessPolicy(safeRemote[pKey] ?? this._config[pKey], DEFAULT_CONFIG[pKey])
+              : this._resolveEffectiveAccessPolicy(pKey);
+        }
+        if (isAdmin && !lockControlledByBackend) {
           writeLocalAdminLockOverride(cardId, nextLock, this._baseSig, remoteEnv.updated_at);
         }
         writeLocalConfigOverride(cardId, this._config, this._baseSig, remoteEnv.updated_at);
@@ -5721,7 +8242,7 @@ if (!window.customCards.some((card) => card.type === CARD_TAG)) {
     name: CARD_TITLE,
     description: CARD_DESCRIPTION,
     preview: true,
-    documentationURL: "https://github.com/neural-tinker/forge-ha",
+    documentationURL: "https://github.com/neural-tinker/home-chronicle",
   });
 }
 
@@ -5730,7 +8251,7 @@ if (typeof window !== "undefined") {
   if (!window.__forgeHaLoggedCards.has("home-chronicle")) {
     window.__forgeHaLoggedCards.add("home-chronicle");
     console.info(
-      `%c ${"HomeChronicle"} %c v1.0.2 `,
+      `%c ${"HomeChronicle"} %c v1.0.4 `,
       "background:#0ea5e9;color:#082f49;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
       "background:#1e293b;color:#f8fafc;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
     );

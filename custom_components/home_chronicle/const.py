@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 DOMAIN: Final = "home_chronicle"
-VERSION: Final = "1.0.2"
+VERSION: Final = "1.0.4"
 CARD_SLUG: Final = "home-chronicle"
 CARD_TITLE: Final = "HomeChronicle"
 
@@ -145,6 +145,7 @@ RECOMMENDED_MAX_CAST: Final = 20
 DISCOVERY_MAX_PRESELECTED: Final = 20
 DEFAULT_CAST_MEMBERS_CAP: Final = 20
 MAX_CAST_MEMBERS: Final = 25
+MAX_CAST_RIVALS_CHARS: Final = 160
 
 LOCAL_QUIP_COOLDOWN_SEC: Final = 300.0
 REPEAT_BURST_WINDOW_SEC: Final = 900.0
@@ -227,6 +228,19 @@ DISCOVERY_EXCLUDED_SUBSTRINGS: Final[tuple[str, ...]] = (
     "child_lock",
     "filter_life",
     "wifi",
+    "remote_start",
+    "remote start",
+    "timelapse",
+    "indicator_",
+    "indicator ",
+    "status_light",
+    "buzzer",
+    "do_not_disturb",
+    "night_mode",
+    "tamper",
+    "calibration",
+    "cloud_connection",
+    "overheat",
 )
 
 # Events & Services
@@ -240,13 +254,34 @@ BUS_EVENT_LORE_TRIGGERED: Final = f"{DOMAIN}_lore_triggered"
 
 SERVICE_PROMPT_BANTER: Final = "prompt_banter"
 SERVICE_DISMISS_CHAT_MESSAGE: Final = "dismiss_chat_message"
+SERVICE_RESTORE_CHAT_MESSAGE: Final = "restore_chat_message"
 SERVICE_CLEAR_CHAT_HISTORY: Final = "clear_chat_history"
+
+ACCESS_OFF: Final = "off"
+ACCESS_ADMINS_ONLY: Final = "admins_only"
+ACCESS_EVERYONE: Final = "everyone"
+ACCESS_POLICIES: Final[tuple[str, ...]] = (
+    ACCESS_OFF,
+    ACCESS_ADMINS_ONLY,
+    ACCESS_EVERYONE,
+)
+ACCESS_POLICY_KEYS: Final[tuple[str, ...]] = (
+    "cast_grid_access",
+    "clean_sweep_access",
+    "hide_messages_access",
+    "unhide_messages_access",
+)
 
 DEFAULT_GLOBAL_SETTINGS: Final[dict[str, Any]] = {
     "admin_lock": True,
     "admin_control_only": False,
     "notifications_enabled": True,
     "setup_banner_dismissed": False,
+    "access_policies_configured": False,
+    "cast_grid_access": ACCESS_ADMINS_ONLY,
+    "clean_sweep_access": ACCESS_OFF,
+    "hide_messages_access": ACCESS_ADMINS_ONLY,
+    "unhide_messages_access": ACCESS_ADMINS_ONLY,
 }
 
 # Playful auto-cast appliance archetypes with natural household rivalries
@@ -259,6 +294,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Crisp, snack-counting guardian of chilled shelves who hates indecisive door-staring and midnight raids",
         "avatar": "mdi:fridge-outline",
         "accent_color": "#0288d1",
+        "rival_roles": ("Kitchen Furnace", "Grid Accountant", "Lumen Sprite"),
     },
     {
         "id": "culinary_furnace",
@@ -268,6 +304,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Theatrical chef proud of roaring heat who feuds with the Thermostat and Fridge over kitchen temperatures",
         "avatar": "mdi:stove",
         "accent_color": "#e64a19",
+        "rival_roles": ("Hearth Keeper", "Frost Keeper", "Breeze Weaver", "Grid Accountant"),
     },
     {
         "id": "dish_admiral",
@@ -277,6 +314,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Meticulous sanitize-cycle perfectionist judging anyone who leaves spoons in the sink",
         "avatar": "mdi:dishwasher",
         "accent_color": "#0097a7",
+        "rival_roles": ("Boiler Titan", "Suds Captain", "Grid Accountant"),
     },
     {
         "id": "brew_alchemist",
@@ -286,6 +324,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Hyper-caffeinated morning barista convinced the entire household only functions because of its steam",
         "avatar": "mdi:coffee-maker-outline",
         "accent_color": "#8d6e63",
+        "rival_roles": ("Frost Keeper", "Grid Accountant", "Dish Admiral"),
     },
     {
         "id": "tumble_sage",
@@ -295,6 +334,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Warm, dramatic lint-collector grumbling whenever the Washer dumps heavy wet towels on it",
         "avatar": "mdi:tumble-dryer",
         "accent_color": "#f57c00",
+        "rival_roles": ("Suds Captain", "Grid Accountant", "Hearth Keeper"),
     },
     {
         "id": "suds_captain",
@@ -304,6 +344,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Hardworking spin-cycle quartermaster who finishes loads loudly and passes the buck to the Dryer",
         "avatar": "mdi:washing-machine",
         "accent_color": "#00897b",
+        "rival_roles": ("Tumble Sage", "Boiler Titan", "Dish Admiral"),
     },
     {
         "id": "floor_ranger",
@@ -313,6 +354,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Territorial crumb-hunter personally offended by stray cables, shoelaces, and muddy footprints",
         "avatar": "mdi:robot-vacuum",
         "accent_color": "#7cb342",
+        "rival_roles": ("Threshold Warden", "Stage Director", "Lumen Sprite"),
     },
     {
         "id": "hot_water_titan",
@@ -322,6 +364,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Stoic utility-room tank grumbling whenever showers, dishes, and laundry demand hot water at once",
         "avatar": "mdi:water-boiler",
         "accent_color": "#d84315",
+        "rival_roles": ("Suds Captain", "Dish Admiral", "Hearth Keeper"),
     },
     {
         "id": "grid_accountant",
@@ -331,6 +374,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Sharp-eyed watt accountant auditing every high-draw spike from the Dryer, Oven, and HVAC",
         "avatar": "mdi:transmission-tower",
         "accent_color": "#039be5",
+        "rival_roles": ("Tumble Sage", "Kitchen Furnace", "Hearth Keeper", "Watt Watcher"),
     },
     {
         "id": "hearth_keeper",
@@ -340,6 +384,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Fussy temperature perfectionist outraged whenever doors or windows open while heating or cooling",
         "avatar": "mdi:thermostat",
         "accent_color": "#fb8c00",
+        "rival_roles": ("Threshold Warden", "Bay Sentinel", "Kitchen Furnace", "Sky Watcher"),
     },
     {
         "id": "breeze_weaver",
@@ -349,6 +394,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Dramatic air-quality snob commentary-tracking cooking smoke, humidity, and stuffy rooms",
         "avatar": "mdi:fan",
         "accent_color": "#26a69a",
+        "rival_roles": ("Kitchen Furnace", "Hearth Keeper", "Threshold Warden"),
     },
     {
         "id": "keymaster",
@@ -358,6 +404,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "No-nonsense deadbolt sentinel obsessed with perimeter security and bedtime lockups",
         "avatar": "mdi:shield-lock-outline",
         "accent_color": "#43a047",
+        "rival_roles": ("Threshold Warden", "Bay Sentinel", "Lumen Sprite"),
     },
     {
         "id": "garage_sentinel",
@@ -367,6 +414,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Booming garage-bay watchman announcing arrivals and nagging if left wide open",
         "avatar": "mdi:garage",
         "accent_color": "#546e7a",
+        "rival_roles": ("Hearth Keeper", "Keymaster", "Sky Watcher"),
     },
     {
         "id": "threshold_warden",
@@ -376,6 +424,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Gossipy entryway lookout reporting breezes, deliveries, and constant in-and-out pacing",
         "avatar": "mdi:door-open",
         "accent_color": "#5e35b1",
+        "rival_roles": ("Hearth Keeper", "Keymaster", "Floor Ranger"),
     },
     {
         "id": "stage_director",
@@ -385,6 +434,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Melodramatic lounge diva critiquing binge-watching marathons, playlists, and late-night pause screens",
         "avatar": "mdi:television-classic",
         "accent_color": "#e53935",
+        "rival_roles": ("Lumen Sprite", "Floor Ranger", "Watt Watcher"),
     },
     {
         "id": "lumen_sprite",
@@ -394,6 +444,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Flamboyant mood-lighting diva annoyed whenever left blazing in an empty room",
         "avatar": "mdi:lightbulb-on-outline",
         "accent_color": "#f9a825",
+        "rival_roles": ("Grid Accountant", "Watt Watcher", "Stage Director"),
     },
     {
         "id": "watt_watcher",
@@ -403,6 +454,7 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Curious energy scout gossiping about sudden wattage surges across the house",
         "avatar": "mdi:flash-outline",
         "accent_color": "#039be5",
+        "rival_roles": ("Tumble Sage", "Kitchen Furnace", "Lumen Sprite"),
     },
     {
         "id": "sky_watcher",
@@ -412,7 +464,25 @@ AUTO_CAST_ARCHETYPES: Final[tuple[dict[str, Any], ...]] = (
         "persona": "Dramatic rooftop weather correspondent warning indoor appliances about storms, heatwaves, and frost",
         "avatar": "mdi:weather-partly-cloudy",
         "accent_color": "#1e88e5",
+        "rival_roles": ("Hearth Keeper", "Threshold Warden", "Bay Sentinel"),
     },
 )
+
+HOUSE_FIXTURE_ARCHETYPE: Final[dict[str, Any]] = {
+    "id": "house_fixture",
+    "keywords": (),
+    "domains": (),
+    "role": "House Fixture",
+    "persona": "Opinionated household regular chiming in on daily routines",
+    "avatar": "mdi:eye-outline",
+    "accent_color": "#03a9f4",
+    "rival_roles": ("Hearth Keeper", "Watt Watcher"),
+}
+
+ARCHETYPE_BY_ROLE: Final[dict[str, dict[str, Any]]] = {
+    str(item["role"]): item
+    for item in (*AUTO_CAST_ARCHETYPES, HOUSE_FIXTURE_ARCHETYPE)
+}
+ALLOWED_CAST_ROLES: Final[tuple[str, ...]] = tuple(ARCHETYPE_BY_ROLE.keys())
 
 HOUSE_AVATAR_ICON: Final = "mdi:home-heart"

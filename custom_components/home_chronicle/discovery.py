@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    ARCHETYPE_BY_ROLE,
     AUTO_CAST_ARCHETYPES,
     DEFAULT_CAST_MEMBERS_CAP,
     DISCOVERY_APPLIANCE_KEYWORDS,
@@ -16,7 +17,10 @@ from .const import (
     DISCOVERY_COVER_CLASSES,
     DISCOVERY_EXCLUDED_SUBSTRINGS,
     DISCOVERY_MAX_PRESELECTED,
+    DOMAIN,
+    HOUSE_FIXTURE_ARCHETYPE,
     MAX_CAST_MEMBERS,
+    MAX_CAST_RIVALS_CHARS,
     POWER_ACTIVE_MIN_W,
 )
 
@@ -50,6 +54,109 @@ _ACTIVE_STRING_STATES: frozenset[str] = frozenset(
     }
 )
 
+_DOMAIN_TIEBREAKER: dict[str, int] = {
+    "climate": 0,
+    "vacuum": 0,
+    "lawn_mower": 0,
+    "water_heater": 0,
+    "lock": 0,
+    "cover": 1,
+    "fan": 1,
+    "humidifier": 1,
+    "media_player": 1,
+    "sensor": 2,
+    "select": 3,
+    "binary_sensor": 4,
+    "switch": 5,
+    "light": 6,
+    "weather": 7,
+}
+
+_BINARY_SENSOR_CLASS_ICONS: dict[str, str] = {
+    "battery": "mdi:battery",
+    "cold": "mdi:snowflake",
+    "connectivity": "mdi:check-network-outline",
+    "door": "mdi:door",
+    "garage_door": "mdi:garage",
+    "gas": "mdi:gas-cylinder",
+    "heat": "mdi:fire",
+    "light": "mdi:brightness-5",
+    "lock": "mdi:lock",
+    "moisture": "mdi:water-alert",
+    "motion": "mdi:motion-sensor",
+    "moving": "mdi:axis-arrow",
+    "occupancy": "mdi:home-account",
+    "opening": "mdi:square-outline",
+    "plug": "mdi:power-plug",
+    "power": "mdi:flash",
+    "presence": "mdi:account",
+    "problem": "mdi:alert-circle-outline",
+    "running": "mdi:play-circle-outline",
+    "safety": "mdi:shield-alert-outline",
+    "smoke": "mdi:smoke-detector",
+    "sound": "mdi:music-note",
+    "tamper": "mdi:Bell-alert",
+    "vibration": "mdi:vibrate",
+    "window": "mdi:window-closed",
+}
+
+_SENSOR_CLASS_ICONS: dict[str, str] = {
+    "apparent_power": "mdi:flash",
+    "aqi": "mdi:air-filter",
+    "battery": "mdi:battery",
+    "carbon_dioxide": "mdi:molecule-co2",
+    "carbon_monoxide": "mdi:molecule-co",
+    "current": "mdi:current-ac",
+    "energy": "mdi:lightning-bolt",
+    "gas": "mdi:meter-gas",
+    "humidity": "mdi:water-percent",
+    "illuminance": "mdi:brightness-5",
+    "moisture": "mdi:water-percent",
+    "power": "mdi:flash",
+    "pressure": "mdi:gauge",
+    "temperature": "mdi:thermometer",
+    "voltage": "mdi:sine-wave",
+    "water": "mdi:water",
+}
+
+_COVER_CLASS_ICONS: dict[str, str] = {
+    "awning": "mdi:storefront-outline",
+    "blind": "mdi:blinds",
+    "curtain": "mdi:curtains",
+    "damper": "mdi:valve",
+    "door": "mdi:door",
+    "garage": "mdi:garage",
+    "gate": "mdi:gate",
+    "shade": "mdi:roller-shade",
+    "shutter": "mdi:window-shutter",
+    "window": "mdi:window-closed",
+}
+
+_MEDIA_CLASS_ICONS: dict[str, str] = {
+    "receiver": "mdi:audio-video",
+    "speaker": "mdi:speaker",
+    "tv": "mdi:television",
+}
+
+_DOMAIN_DEFAULT_ICONS: dict[str, str] = {
+    "binary_sensor": "mdi:radiobox-marked",
+    "climate": "mdi:thermostat",
+    "cover": "mdi:window-shutter",
+    "fan": "mdi:fan",
+    "humidifier": "mdi:air-humidifier",
+    "lawn_mower": "mdi:robot-mower",
+    "light": "mdi:lightbulb",
+    "lock": "mdi:lock",
+    "media_player": "mdi:cast",
+    "number": "mdi:ray-vertex",
+    "select": "mdi:format-list-bulleted",
+    "sensor": "mdi:eye-outline",
+    "switch": "mdi:toggle-switch-variant",
+    "vacuum": "mdi:robot-vacuum",
+    "water_heater": "mdi:water-boiler",
+    "weather": "mdi:weather-partly-cloudy",
+}
+
 
 @dataclass(slots=True)
 class DiscoveredEntity:
@@ -60,6 +167,8 @@ class DiscoveredEntity:
     domain: str
     device_class: str
     priority_rank: int
+    device_id: str = ""
+    domain_subrank: int = 9
 
 
 def _extract_entity_category(reg_entry: Any) -> str:
@@ -73,7 +182,7 @@ def _extract_entity_category(reg_entry: Any) -> str:
     return str(val or "").strip().lower()
 
 
-def _resolve_device_class(state: State, reg_entry: Any) -> str:
+def _resolve_device_class(state: State | None, reg_entry: Any) -> str:
     """Resolve effective device_class from live state attributes or entity registry."""
     attr_dc = (
         state.attributes.get("device_class") if state and state.attributes else None
@@ -135,23 +244,49 @@ def infer_effective_device_class(entity_id: str, state: State | None) -> str:
     return ""
 
 
-def resolve_entity_icon(entity_id: str, state: State | None = None) -> str:
-    """Return an MDI icon string for `entity_id` based on state attributes or archetype."""
+def resolve_assigned_entity_icon(
+    entity_id: str,
+    state: State | None = None,
+    reg_entry: Any = None,
+) -> str:
+    """Resolve the entity's actual assigned Home Assistant MDI icon (never overriding with archetype icons)."""
     if state is not None and state.attributes:
         raw_icon = state.attributes.get("icon")
         if isinstance(raw_icon, str) and raw_icon.strip().startswith("mdi:"):
             return raw_icon.strip()
-    auto_arch = build_auto_cast_member(
-        entity_id,
-        str(state.attributes.get("friendly_name") or "")
-        if state is not None and state.attributes
-        else "",
-        state,
+
+    if reg_entry is not None:
+        for attr_name in ("icon", "original_icon"):
+            reg_icon = getattr(reg_entry, attr_name, None)
+            if isinstance(reg_icon, str) and reg_icon.strip().startswith("mdi:"):
+                return reg_icon.strip()
+
+    domain = entity_id.split(".", 1)[0].lower() if "." in entity_id else ""
+    dc = _resolve_device_class(state, reg_entry) or infer_effective_device_class(
+        entity_id, state
     )
-    arch_icon = str(auto_arch.get("avatar") or "")
-    if arch_icon.startswith("mdi:"):
-        return arch_icon
-    return "mdi:robot-happy-outline"
+
+    if domain == "binary_sensor" and dc in _BINARY_SENSOR_CLASS_ICONS:
+        return _BINARY_SENSOR_CLASS_ICONS[dc].lower()
+    if domain == "sensor" and dc in _SENSOR_CLASS_ICONS:
+        return _SENSOR_CLASS_ICONS[dc]
+    if domain == "cover" and dc in _COVER_CLASS_ICONS:
+        return _COVER_CLASS_ICONS[dc]
+    if domain == "media_player" and dc in _MEDIA_CLASS_ICONS:
+        return _MEDIA_CLASS_ICONS[dc]
+    if domain == "switch" and dc == "outlet":
+        return "mdi:power-socket-us"
+
+    return _DOMAIN_DEFAULT_ICONS.get(domain, "mdi:eye-outline")
+
+
+def resolve_entity_icon(
+    entity_id: str,
+    state: State | None = None,
+    reg_entry: Any = None,
+) -> str:
+    """Return an MDI icon string for `entity_id` prioritizing the entity's actual assigned HA icon."""
+    return resolve_assigned_entity_icon(entity_id, state, reg_entry)
 
 
 def is_entity_currently_active(entity_id: str, state: State | None) -> bool:
@@ -260,43 +395,45 @@ def _score_included_entity(
     state: State,
     reg_entry: Any,
 ) -> DiscoveredEntity | None:
-    """Score candidate household entities so the top ~10-20 form a balanced appliance cast.
-
-    Priority ranking:
-      1: `climate` (thermostats & HVAC zones)
-      2: `vacuum`, `lawn_mower`, `water_heater` (major autonomous & utility appliances)
-      3: `lock` (smart deadbolts)
-      4: `cover` (`garage`, `gate`, `door` entryways)
-      5: Major appliances across `sensor`, `binary_sensor`, `switch`, `select`
-         matching `DISCOVERY_APPLIANCE_KEYWORDS` (fridges, washers, dryers, dishwashers,
-         ovens, coffee/espresso machines, EV chargers, purifiers)
-      6: `binary_sensor` (`door`, `window`, `garage_door`, `moisture`, `smoke`, `running`)
-      7: `fan`, `humidifier` (air circulation & comfort)
-      8: `media_player` (up to 3 primary TVs/speakers)
-      9: Whole-home `sensor` (`power` / `energy`) & `weather` (1 rooftop weather reporter)
-     10: `light`, `switch`, and motorized shade/blind `cover` entities
-    """
+    """Score candidate household entities so the top ~10-20 form a balanced appliance cast."""
     domain = entity_id.split(".", 1)[0].lower()
     dc = _resolve_device_class(state, reg_entry)
     friendly = _resolve_friendly_name(entity_id, state, reg_entry)
     haystack = f"{entity_id} {friendly}".lower()
+    dev_id = (
+        str(getattr(reg_entry, "device_id", "") or "").strip()
+        if reg_entry is not None
+        else ""
+    )
+    subrank = _DOMAIN_TIEBREAKER.get(domain, 9)
+
+    def _make(rank: int, resolved_dc: str = dc) -> DiscoveredEntity:
+        return DiscoveredEntity(
+            entity_id=entity_id,
+            friendly_name=friendly,
+            domain=domain,
+            device_class=resolved_dc,
+            priority_rank=rank,
+            device_id=dev_id,
+            domain_subrank=subrank,
+        )
 
     if domain == "climate":
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 1)
+        return _make(1)
 
     if domain in {"vacuum", "lawn_mower", "water_heater"}:
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 2)
+        return _make(2)
 
     if domain == "lock":
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 3)
+        return _make(3)
 
     if domain == "cover":
         if dc in {"garage", "gate", "door"} or any(
             k in haystack for k in ("garage", "gate", "door")
         ):
-            return DiscoveredEntity(entity_id, friendly, domain, dc or "door", 4)
+            return _make(4, dc or "door")
         if dc in DISCOVERY_COVER_CLASSES:
-            return DiscoveredEntity(entity_id, friendly, domain, dc, 10)
+            return _make(10)
         return None
 
     has_appliance_kw = any(kw in haystack for kw in DISCOVERY_APPLIANCE_KEYWORDS)
@@ -307,42 +444,38 @@ def _score_included_entity(
         is_energy = dc == "energy" or unit in {"kwh", "wh"}
         is_string_cycle = not unit and not _looks_numeric(state.state)
         if has_appliance_kw and (is_power or is_string_cycle):
-            return DiscoveredEntity(
-                entity_id, friendly, domain, "power" if is_power else (dc or "enum"), 5
-            )
+            return _make(5, "power" if is_power else (dc or "enum"))
         if is_power or is_energy:
-            return DiscoveredEntity(
-                entity_id, friendly, domain, "power" if is_power else "energy", 9
-            )
+            return _make(9, "power" if is_power else "energy")
         return None
 
     if domain == "select":
         if has_appliance_kw:
-            return DiscoveredEntity(entity_id, friendly, domain, dc, 5)
+            return _make(5)
         return None
 
     if domain == "binary_sensor":
         if has_appliance_kw:
-            return DiscoveredEntity(entity_id, friendly, domain, dc, 5)
+            return _make(5)
         if dc in DISCOVERY_BINARY_SENSOR_CLASSES:
-            return DiscoveredEntity(entity_id, friendly, domain, dc, 6)
+            return _make(6)
         return None
 
     if domain in {"fan", "humidifier"}:
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 7)
+        return _make(7)
 
     if domain == "media_player":
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 8)
+        return _make(8)
 
     if domain == "weather":
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 9)
+        return _make(9)
 
     if domain == "switch":
         rank = 5 if has_appliance_kw else 10
-        return DiscoveredEntity(entity_id, friendly, domain, dc, rank)
+        return _make(rank)
 
     if domain == "light":
-        return DiscoveredEntity(entity_id, friendly, domain, dc, 10)
+        return _make(10)
 
     return None
 
@@ -355,12 +488,46 @@ def _looks_numeric(raw_val: Any) -> bool:
         return False
 
 
-def _safe_entity_registry(hass: HomeAssistant) -> Any:
+def _safe_entity_registry(hass: HomeAssistant | None) -> Any:
     """Obtain the HA entity registry if initialized, returning None in minimal test mocks."""
+    if hass is None:
+        return None
     try:
         return er.async_get(hass)
     except Exception:
         return None
+
+
+_DISALLOWED_CAST_DOMAINS: frozenset[str] = frozenset(
+    {"person", DOMAIN, "conversation", "zone", "persistent_notification"}
+)
+
+
+def is_disallowed_cast_entity(entity_id: str) -> bool:
+    """Return True for entities prohibited from `tracked_entities` (`person.*`, `home_chronicle.*`, `*.home_chronicle_*`)."""
+    clean = str(entity_id or "").strip().lower()
+    if not clean or "." not in clean:
+        return True
+    domain, object_id = clean.split(".", 1)
+    if domain in _DISALLOWED_CAST_DOMAINS:
+        return True
+    if object_id.startswith(f"{DOMAIN}_") or f".{DOMAIN}_" in clean:
+        return True
+    return False
+
+
+def async_list_disallowed_entity_ids(hass: HomeAssistant) -> list[str]:
+    """Return sorted entity IDs excluded from cast `<ha-selector>` / `EntitySelector` pickers."""
+    excluded: set[str] = {
+        f"sensor.{DOMAIN}_llm_budget_remaining",
+        f"event.{DOMAIN}_lore_triggered",
+        f"select.{DOMAIN}_narrator_persona",
+        f"switch.{DOMAIN}_notifications_enabled",
+    }
+    for state in hass.states.async_all():
+        if is_disallowed_cast_entity(state.entity_id):
+            excluded.add(state.entity_id)
+    return sorted(excluded)
 
 
 def async_discover_tracked_entities(
@@ -368,20 +535,17 @@ def async_discover_tracked_entities(
     *,
     cap: int = DISCOVERY_MAX_PRESELECTED,
 ) -> dict[str, str]:
-    """Run Include -> Hard Exclude -> Top-20 Priority Cap discovery returning `entity_id -> friendly_name`."""
+    """Run Include -> Hard Exclude -> Per-Device Dedup -> Top-20 Priority Cap discovery."""
     ent_reg = _safe_entity_registry(hass)
     reg_entries: dict[str, Any] = {}
     if ent_reg is not None and hasattr(ent_reg, "entities"):
         reg_entries = dict(ent_reg.entities)
 
     candidates: list[DiscoveredEntity] = []
-    media_count = 0
-    weather_count = 0
-
     all_states = sorted(hass.states.async_all(), key=lambda st: st.entity_id)
     for state in all_states:
         ent_id = state.entity_id
-        if ent_id.startswith("home_chronicle.") or ".home_chronicle_" in ent_id:
+        if is_disallowed_cast_entity(ent_id):
             continue
         reg_entry = reg_entries.get(ent_id)
         if is_hard_excluded(ent_id, state, reg_entry):
@@ -389,19 +553,36 @@ def async_discover_tracked_entities(
         scored = _score_included_entity(ent_id, state, reg_entry)
         if scored is None:
             continue
-        if scored.domain == "media_player":
+        candidates.append(scored)
+
+    candidates.sort(
+        key=lambda item: (item.priority_rank, item.domain_subrank, item.entity_id)
+    )
+
+    selected: list[DiscoveredEntity] = []
+    seen_device_ids: set[str] = set()
+    media_count = 0
+    weather_count = 0
+    max_items = max(1, int(cap))
+
+    for item in candidates:
+        if item.device_id and item.device_id in seen_device_ids:
+            continue
+        if item.domain == "media_player":
             if media_count >= 3:
                 continue
             media_count += 1
-        elif scored.domain == "weather":
+        elif item.domain == "weather":
             if weather_count >= 1:
                 continue
             weather_count += 1
-        candidates.append(scored)
+        if item.device_id:
+            seen_device_ids.add(item.device_id)
+        selected.append(item)
+        if len(selected) >= max_items:
+            break
 
-    candidates.sort(key=lambda item: (item.priority_rank, item.entity_id))
-    limited = candidates[: max(1, int(cap))]
-    return {item.entity_id: item.friendly_name for item in limited}
+    return {item.entity_id: item.friendly_name for item in selected}
 
 
 def async_list_selectable_entities(
@@ -424,7 +605,14 @@ def async_list_selectable_entities(
     options: dict[str, str] = {}
 
     for ent_id, alias in discovered.items():
-        auto_cast = build_auto_cast_member(ent_id, alias, hass.states.get(ent_id))
+        if is_disallowed_cast_entity(ent_id):
+            continue
+        auto_cast = build_auto_cast_member(
+            ent_id,
+            alias,
+            hass.states.get(ent_id),
+            reg_entry=reg_entries.get(ent_id),
+        )
         role = auto_cast.get("role") or "Cast"
         options[ent_id] = f"{alias} — {role} ({ent_id})"
 
@@ -447,7 +635,7 @@ def async_list_selectable_entities(
     }
     for state in sorted(hass.states.async_all(), key=lambda st: st.entity_id):
         ent_id = state.entity_id
-        if ent_id in options or ".home_chronicle_" in ent_id:
+        if ent_id in options or is_disallowed_cast_entity(ent_id):
             continue
         domain = ent_id.split(".", 1)[0].lower()
         if domain not in allowed_manual_domains:
@@ -459,13 +647,15 @@ def async_list_selectable_entities(
         ):
             continue
         friendly = _resolve_friendly_name(ent_id, state, reg_entry)
-        auto_cast = build_auto_cast_member(ent_id, friendly, state)
+        auto_cast = build_auto_cast_member(
+            ent_id, friendly, state, reg_entry=reg_entry
+        )
         role = auto_cast.get("role") or "Cast"
         options[ent_id] = f"{friendly} — {role} ({ent_id})"
 
     if isinstance(include_existing, dict):
         for ent_id, alias in include_existing.items():
-            if ent_id and ent_id not in options:
+            if ent_id and ent_id not in options and not is_disallowed_cast_entity(ent_id):
                 label = (
                     alias.strip()
                     if isinstance(alias, str) and alias.strip()
@@ -583,12 +773,47 @@ def async_discover_conversation_agents(
     return agents
 
 
+def compute_auto_rivals_for_role(
+    role: str,
+    cast_members: list[dict[str, Any]] | None = None,
+    *,
+    self_entity_id: str = "",
+) -> str:
+    """Compute auto-populated rival labels for `role` against the active cast roster."""
+    arch = ARCHETYPE_BY_ROLE.get(str(role or "").strip(), HOUSE_FIXTURE_ARCHETYPE)
+    rival_roles: tuple[str, ...] = tuple(arch.get("rival_roles") or ())
+    if not rival_roles:
+        rival_roles = tuple(HOUSE_FIXTURE_ARCHETYPE["rival_roles"])
+
+    matched_names: list[str] = []
+    if cast_members:
+        for target_role in rival_roles:
+            for other in cast_members:
+                if not isinstance(other, dict):
+                    continue
+                other_id = str(other.get("entity_id") or "").strip()
+                if other_id == self_entity_id:
+                    continue
+                if str(other.get("role") or "").strip() == target_role:
+                    nm = str(other.get("name") or other_id).strip()
+                    if nm and nm not in matched_names:
+                        matched_names.append(nm)
+                        if len(matched_names) >= 3:
+                            return ", ".join(matched_names)[:MAX_CAST_RIVALS_CHARS]
+
+    if matched_names:
+        return ", ".join(matched_names)[:MAX_CAST_RIVALS_CHARS]
+    return ", ".join(rival_roles[:2])[:MAX_CAST_RIVALS_CHARS]
+
+
 def build_auto_cast_member(
     entity_id: str,
     alias: str,
     state: State | None = None,
+    *,
+    reg_entry: Any = None,
 ) -> dict[str, str]:
-    """Build a playful default Appliance Cast personality for `entity_id`."""
+    """Build a playful default Appliance Cast personality using the entity's actual assigned HA icon."""
     domain = entity_id.split(".", 1)[0].lower() if "." in entity_id else ""
     clean_alias = (
         str(alias or "").strip()
@@ -599,7 +824,9 @@ def build_auto_cast_member(
         )
         or entity_id.split(".", 1)[-1].replace("_", " ").title()
     )
-    dc = infer_effective_device_class(entity_id, state)
+    dc = _resolve_device_class(state, reg_entry) or infer_effective_device_class(
+        entity_id, state
+    )
     haystack = f"{entity_id} {clean_alias} {dc}".lower()
 
     chosen: dict[str, Any] | None = None
@@ -618,24 +845,25 @@ def build_auto_cast_member(
                 chosen = arch
                 break
 
-    if chosen is None:
-        return {
-            "entity_id": entity_id,
-            "name": clean_alias[:60],
-            "role": "House Fixture",
-            "persona": "Opinionated household regular chiming in on daily routines",
-            "avatar": "mdi:robot-happy-outline",
-            "accent_color": "#03a9f4",
-            "source": "auto",
-        }
+    eff_arch = chosen if chosen is not None else HOUSE_FIXTURE_ARCHETYPE
+    assigned_icon = resolve_assigned_entity_icon(entity_id, state, reg_entry)
+    role_str = str(eff_arch["role"])
+    default_rivals = compute_auto_rivals_for_role(role_str, None, self_entity_id=entity_id)
 
     return {
         "entity_id": entity_id,
         "name": clean_alias[:60],
-        "role": str(chosen["role"]),
-        "persona": str(chosen["persona"]),
-        "avatar": str(chosen["avatar"]),
-        "accent_color": str(chosen["accent_color"]),
+        "default_name": clean_alias[:60],
+        "role": role_str,
+        "inferred_role": role_str,
+        "persona": str(eff_arch["persona"]),
+        "default_persona": str(eff_arch["persona"]),
+        "rivals": default_rivals,
+        "default_rivals": default_rivals,
+        "custom_rivals": "",
+        "avatar": assigned_icon,
+        "assigned_icon": assigned_icon,
+        "accent_color": str(eff_arch["accent_color"]),
         "source": "auto",
     }
 
@@ -646,8 +874,14 @@ def resolve_effective_cast_members(
     *,
     auto_cast: bool = True,
     cap: int = DEFAULT_CAST_MEMBERS_CAP,
+    hass: HomeAssistant | None = None,
 ) -> list[dict[str, str]]:
-    """Resolve full personalities strictly across `tracked_entities` (never resurrecting removed devices)."""
+    """Resolve full personalities strictly across `tracked_entities`, cascading archetype overrides and auto-populating blank fields."""
+    ent_reg = _safe_entity_registry(hass)
+    reg_entries: dict[str, Any] = {}
+    if ent_reg is not None and hasattr(ent_reg, "entities"):
+        reg_entries = dict(ent_reg.entities)
+
     manual_by_id: dict[str, dict[str, Any]] = {}
     for item in manual_cast or []:
         if not isinstance(item, dict):
@@ -661,36 +895,84 @@ def resolve_effective_cast_members(
     effective_limit = min(MAX_CAST_MEMBERS, max(len(tracked_entities), int(cap)))
 
     for ent_id, alias in tracked_entities.items():
-        if not ent_id or "." not in ent_id or ent_id in seen:
+        if not ent_id or "." not in ent_id or ent_id in seen or is_disallowed_cast_entity(ent_id):
             continue
         custom = manual_by_id.get(ent_id)
         if custom is None and not auto_cast:
             continue
         seen.add(ent_id)
-        auto_defaults = build_auto_cast_member(ent_id, alias)
+        st = hass.states.get(ent_id) if hass is not None else None
+        reg_entry = reg_entries.get(ent_id)
+        default_friendly = _resolve_friendly_name(ent_id, st, reg_entry)
+        auto_defaults = build_auto_cast_member(
+            ent_id, alias or default_friendly, st, reg_entry=reg_entry
+        )
+        auto_defaults["default_name"] = default_friendly[:60]
+
         if custom is not None:
+            raw_role = str(custom.get("role") or "").strip()[:40]
+            eff_role = raw_role or auto_defaults["inferred_role"]
+            role_arch = ARCHETYPE_BY_ROLE.get(eff_role)
+            cascaded_persona = (
+                str(role_arch["persona"])
+                if role_arch is not None
+                else auto_defaults["default_persona"]
+            )
+            cascaded_accent = (
+                str(role_arch["accent_color"])
+                if role_arch is not None
+                else auto_defaults["accent_color"]
+            )
+
+            raw_persona = str(custom.get("persona") or "").strip()[:200]
+            raw_rivals = str(custom.get("rivals") or "").strip()[:MAX_CAST_RIVALS_CHARS]
+            raw_avatar = str(custom.get("avatar") or "").strip()[:60]
+            if raw_avatar and not raw_avatar.startswith("mdi:"):
+                raw_avatar = ""
+            raw_accent = str(custom.get("accent_color") or "").strip()[:24]
+
             resolved.append(
                 {
                     "entity_id": ent_id,
                     "name": str(
                         custom.get("name") or alias or auto_defaults["name"]
                     ).strip()[:60],
-                    "role": str(custom.get("role") or auto_defaults["role"]).strip()[:40],
-                    "persona": str(
-                        custom.get("persona") or auto_defaults["persona"]
-                    ).strip()[:200],
-                    "avatar": str(
-                        custom.get("avatar") or auto_defaults["avatar"]
-                    ).strip()[:60],
-                    "accent_color": str(
-                        custom.get("accent_color") or auto_defaults["accent_color"]
-                    ).strip()[:24],
+                    "default_name": default_friendly[:60],
+                    "role": eff_role,
+                    "inferred_role": auto_defaults["inferred_role"],
+                    "custom_role": raw_role if raw_role != auto_defaults["inferred_role"] else "",
+                    "persona": (raw_persona or cascaded_persona)[:200],
+                    "default_persona": cascaded_persona[:200],
+                    "custom_persona": raw_persona,
+                    "rivals": raw_rivals,
+                    "default_rivals": "",
+                    "custom_rivals": raw_rivals,
+                    "avatar": raw_avatar or auto_defaults["assigned_icon"],
+                    "assigned_icon": auto_defaults["assigned_icon"],
+                    "custom_avatar": raw_avatar,
+                    "accent_color": raw_accent or cascaded_accent,
                     "source": "custom",
                 }
             )
         else:
-            resolved.append(auto_defaults)
+            resolved.append(
+                {
+                    **auto_defaults,
+                    "custom_role": "",
+                    "custom_persona": "",
+                    "custom_rivals": "",
+                    "custom_avatar": "",
+                }
+            )
         if len(resolved) >= effective_limit:
-            return resolved
+            break
+
+    for member in resolved:
+        auto_riv = compute_auto_rivals_for_role(
+            member["role"], resolved, self_entity_id=member["entity_id"]
+        )
+        member["default_rivals"] = auto_riv
+        if not member.get("custom_rivals"):
+            member["rivals"] = auto_riv
 
     return resolved

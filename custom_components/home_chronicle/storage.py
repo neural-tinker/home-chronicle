@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 import copy
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +23,11 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ACCESS_ADMINS_ONLY,
+    ACCESS_EVERYONE,
+    ACCESS_OFF,
+    ACCESS_POLICIES,
+    ACCESS_POLICY_KEYS,
     CARD_SLUG,
     CONF_AUTO_CAST_APPLIANCES,
     CONF_BATCH_WINDOW_SEC,
@@ -68,6 +73,7 @@ from .discovery import (
     async_discover_tracked_entities,
     async_list_selectable_entities,
     format_entity_live_status,
+    is_disallowed_cast_entity,
     is_entity_currently_active,
     resolve_effective_cast_members,
     resolve_entity_icon,
@@ -84,6 +90,24 @@ def _now_ms() -> int:
 def _sanitize_slot_id(raw: Any, fallback: str = "default") -> str:
     cleaned = SAFE_ID_RE.sub("_", str(raw or "").strip())[:80]
     return cleaned if cleaned else fallback
+
+
+def _normalize_access_policy(raw: Any, default: str) -> str:
+    val = str(raw or "").strip().lower()
+    return val if val in ACCESS_POLICIES else default
+
+
+def _is_policy_allowed(
+    policy: str, *, is_admin: bool, admin_control_only: bool = False
+) -> bool:
+    """Return True if the caller satisfies the active `"off" | "admins_only" | "everyone"` policy."""
+    if policy == ACCESS_OFF:
+        return False
+    if policy == ACCESS_ADMINS_ONLY:
+        return bool(is_admin)
+    if policy == ACCESS_EVERYONE:
+        return True if is_admin else not admin_control_only
+    return False
 
 
 def _normalize_card_settings_map(raw_map: Any) -> dict[str, dict[str, Any]]:
@@ -187,6 +211,8 @@ class HomeChronicleStoreManager:
         self._save_tasks: set[asyncio.Task[Any]] = set()
         self._listeners: set[Callable[[], None]] = set()
         self._processed_ops: deque[str] = deque(maxlen=256)
+        self._inflight_op_locks: dict[str, asyncio.Lock] = {}
+        self._inflight_op_waiters: dict[str, int] = {}
         self._runtime_config: dict[str, Any] = {}
         self._action_handlers: dict[str, Callable[..., Any]] = {}
         self._setup_discovery_cache_key: tuple[Any, ...] | None = None
@@ -214,6 +240,7 @@ class HomeChronicleStoreManager:
                 "local_quip_cooldowns": {},
             },
             "group_chat": _build_initial_welcome_chat(now_iso),
+            "last_cleared_chat": [],
             "processed_ops": [],
         }
 
@@ -248,6 +275,14 @@ class HomeChronicleStoreManager:
                 g_settings = dict(DEFAULT_GLOBAL_SETTINGS)
                 if isinstance(stored.get("global_settings"), dict):
                     g_settings.update(stored["global_settings"])
+                for p_key in ACCESS_POLICY_KEYS:
+                    g_settings[p_key] = _normalize_access_policy(
+                        g_settings.get(p_key),
+                        DEFAULT_GLOBAL_SETTINGS[p_key],
+                    )
+                g_settings["access_policies_configured"] = bool(
+                    g_settings.get("access_policies_configured", False)
+                )
 
                 house_raw = (
                     stored.get("house") if isinstance(stored.get("house"), dict) else {}
@@ -291,6 +326,12 @@ class HomeChronicleStoreManager:
                 if not chat_raw:
                     chat_raw = _build_initial_welcome_chat(now_iso)
 
+                last_cleared_raw = [
+                    dict(m)
+                    for m in (stored.get("last_cleared_chat") or [])
+                    if isinstance(m, dict) and m.get("id")
+                ][-GROUP_CHAT_RING_CAP:]
+
                 ops = [
                     str(op)
                     for op in (stored.get("processed_ops") or [])
@@ -308,6 +349,7 @@ class HomeChronicleStoreManager:
                     "house": house,
                     "budget": budget,
                     "group_chat": chat_raw,
+                    "last_cleared_chat": last_cleared_raw,
                     "processed_ops": list(self._processed_ops),
                 }
 
@@ -434,7 +476,7 @@ class HomeChronicleStoreManager:
         self.schedule_debounced_save()
         return entry
 
-    def dismiss_chat_message(self, message_id: str) -> bool:
+    def dismiss_chat_message(self, message_id: str, *, persist: bool = True) -> bool:
         """Mark a Group Chat message as `dismissed: True`."""
         target = str(message_id or "").strip()
         if not target:
@@ -442,15 +484,47 @@ class HomeChronicleStoreManager:
         for msg in self._data.get("group_chat", []):
             if str(msg.get("id")) == target:
                 msg["dismissed"] = True
-                self.bump_revision()
-                self.schedule_debounced_save()
+                if persist:
+                    self.bump_revision()
+                    self.schedule_debounced_save()
                 return True
         return False
 
-    def clear_chat_messages(self) -> int:
-        """Clear the group chat feed and post a fresh household opening line."""
-        existing = self._data.get("group_chat", [])
+    def restore_chat_message(self, message_id: str, *, persist: bool = True) -> bool:
+        """Mark a hidden Group Chat message as `dismissed: False`."""
+        target = str(message_id or "").strip()
+        if not target:
+            return False
+        for msg in self._data.get("group_chat", []):
+            if str(msg.get("id")) == target and msg.get("dismissed", False):
+                msg["dismissed"] = False
+                if persist:
+                    self.bump_revision()
+                    self.schedule_debounced_save()
+                return True
+        return False
+
+    def restore_all_chat_messages(self, *, persist: bool = True) -> int:
+        """Unhide every hidden Group Chat message in the ring buffer."""
+        restored = 0
+        for msg in self._data.get("group_chat", []):
+            if msg.get("dismissed", False):
+                msg["dismissed"] = False
+                restored += 1
+        if restored > 0 and persist:
+            self.bump_revision()
+            self.schedule_debounced_save()
+        return restored
+
+    def clear_chat_messages(self, *, persist: bool = True) -> int:
+        """Snapshot existing messages for Undo, clear the feed, and post a fresh opening line."""
+        existing = [
+            copy.deepcopy(m)
+            for m in self._data.get("group_chat", [])
+            if isinstance(m, dict) and m.get("id")
+        ]
         cleared_count = len(existing)
+        self._data["last_cleared_chat"] = existing[-GROUP_CHAT_RING_CAP:]
         cfg = self._runtime_config
         house_name = str(cfg.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME)
         persona = str(cfg.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
@@ -460,9 +534,35 @@ class HomeChronicleStoreManager:
             house_name=house_name,
             persona_label=persona_lbl,
         )
-        self.bump_revision()
-        self.schedule_debounced_save()
+        if persist:
+            self.bump_revision()
+            self.schedule_debounced_save()
         return cleared_count
+
+    def undo_clear_chat_messages(self, *, persist: bool = True) -> int:
+        """Restore the most recently cleared `group_chat` snapshot while preserving newer post-clear messages."""
+        snapshot = [
+            copy.deepcopy(m)
+            for m in (self._data.get("last_cleared_chat") or [])
+            if isinstance(m, dict) and m.get("id")
+        ]
+        if not snapshot:
+            return 0
+        snapshot_ids = {str(m.get("id")) for m in snapshot}
+        post_clear_msgs = [
+            copy.deepcopy(m)
+            for m in self._data.get("group_chat", [])
+            if isinstance(m, dict)
+            and m.get("id")
+            and str(m.get("id")) != "welcome_chronicle"
+            and str(m.get("id")) not in snapshot_ids
+        ]
+        self._data["group_chat"] = (snapshot + post_clear_msgs)[-GROUP_CHAT_RING_CAP:]
+        self._data["last_cleared_chat"] = []
+        if persist:
+            self.bump_revision()
+            self.schedule_debounced_save()
+        return len(snapshot)
 
     def get_recent_chat_context(self, limit: int = 8) -> list[dict[str, str]]:
         """Return the most recent non-dismissed messages for LLM conversation continuity."""
@@ -485,20 +585,29 @@ class HomeChronicleStoreManager:
     def _enrich_cast_members_live(
         self, cast_list: list[dict[str, str]]
     ) -> list[dict[str, Any]]:
-        """Attach live Home Assistant state, active flag, and fallback icon to each cast member."""
+        """Attach live Home Assistant state, active flag, and assigned entity MDI icon to each cast member."""
         enriched: list[dict[str, Any]] = []
         for member in cast_list:
             ent_id = str(member.get("entity_id") or "").strip()
             st = self.hass.states.get(ent_id) if ent_id else None
             live_status = format_entity_live_status(ent_id, st)
             active = is_entity_currently_active(ent_id, st)
-            avatar = str(member.get("avatar") or "").strip()
-            if not avatar.startswith("mdi:"):
-                avatar = resolve_entity_icon(ent_id, st)
+            assigned_icon = resolve_entity_icon(ent_id, st)
+            custom_avatar = str(member.get("custom_avatar") or "").strip()
+            avatar = (
+                custom_avatar
+                if custom_avatar.startswith("mdi:")
+                else str(member.get("avatar") or "").strip()
+            )
+            if not custom_avatar.startswith("mdi:") and st is not None:
+                avatar = assigned_icon
+            elif not avatar.startswith("mdi:"):
+                avatar = assigned_icon
             enriched.append(
                 {
                     **member,
                     "avatar": avatar,
+                    "assigned_icon": assigned_icon,
                     "state": str(st.state) if st is not None else "unknown",
                     "live_status": live_status,
                     "is_active": active,
@@ -510,6 +619,7 @@ class HomeChronicleStoreManager:
         self,
         user_id: str | None = None,
         *,
+        is_admin: bool = False,
         include_roasts: bool = True,
         quiet_hours_active: bool | None = None,
     ) -> dict[str, Any]:
@@ -540,7 +650,7 @@ class HomeChronicleStoreManager:
             {
                 str(k).strip(): str(v)
                 for k, v in cfg.get(CONF_TRACKED_ENTITIES, {}).items()
-                if str(k).strip()
+                if str(k).strip() and not is_disallowed_cast_entity(str(k))
             }
             if isinstance(cfg.get(CONF_TRACKED_ENTITIES), dict)
             else {}
@@ -554,7 +664,7 @@ class HomeChronicleStoreManager:
             cfg.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
         )
         effective_cast = resolve_effective_cast_members(
-            tracked_map, manual_cast, auto_cast=auto_cast
+            tracked_map, manual_cast, auto_cast=auto_cast, hass=self.hass
         )
         enriched_cast = self._enrich_cast_members_live(effective_cast)
         active_cast_count = sum(1 for item in enriched_cast if item.get("is_active"))
@@ -626,12 +736,50 @@ class HomeChronicleStoreManager:
             and str(c.get("entity_id") or "").strip() in tracked_map
         ]
 
-        chat_messages = [
-            copy.deepcopy(msg)
-            for msg in self._data.get("group_chat", [])
-            if not msg.get("dismissed", False)
+        indexed_ring = [
+            (idx, msg)
+            for idx, msg in enumerate(self._data.get("group_chat", []))
+            if isinstance(msg, dict)
             and (include_roasts or not msg.get("is_roast", False))
         ]
+        chat_messages = [
+            {**copy.deepcopy(msg), "seq": idx}
+            for idx, msg in indexed_ring
+            if not msg.get("dismissed", False)
+        ]
+
+        g_settings = self._data["global_settings"]
+        admin_ctrl_only = bool(g_settings.get("admin_control_only"))
+        unhide_policy = _normalize_access_policy(
+            g_settings.get("unhide_messages_access"),
+            DEFAULT_GLOBAL_SETTINGS["unhide_messages_access"],
+        )
+        sweep_policy = _normalize_access_policy(
+            g_settings.get("clean_sweep_access"),
+            DEFAULT_GLOBAL_SETTINGS["clean_sweep_access"],
+        )
+        can_view_hidden = _is_policy_allowed(
+            unhide_policy,
+            is_admin=is_admin,
+            admin_control_only=admin_ctrl_only,
+        )
+        can_clean_sweep = _is_policy_allowed(
+            sweep_policy,
+            is_admin=is_admin,
+            admin_control_only=admin_ctrl_only,
+        )
+        dismissed_messages = (
+            [
+                {**copy.deepcopy(msg), "seq": idx}
+                for idx, msg in indexed_ring
+                if msg.get("dismissed", False)
+            ]
+            if can_view_hidden
+            else []
+        )
+        can_undo_clear = bool(
+            can_clean_sweep and self._data.get("last_cleared_chat")
+        )
 
         house_name = str(cfg.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME)
         persona = str(cfg.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
@@ -704,6 +852,9 @@ class HomeChronicleStoreManager:
                 "last_banter_ts": self._data["budget"].get("last_banter_ts"),
             },
             "group_chat": chat_messages,
+            "dismissed_chat": dismissed_messages,
+            "dismissed_count": len(dismissed_messages),
+            "can_undo_clear": can_undo_clear,
         }
 
     def get_chat_feed_for_user(
@@ -728,35 +879,67 @@ class HomeChronicleStoreManager:
         action: str,
         payload: dict[str, Any],
         op_id: str | None = None,
+        enforce_acl: bool = True,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Execute an atomic, `op_id`-deduplicated state mutation for authorized household users."""
         await self.async_load()
         user_id = user.id if user else None
         is_admin = bool(user and user.is_admin)
 
+        # Execute external/read-only action handlers outside `_mutate_lock` so slow
+        # `conversation.process` calls (up to 30s) never block concurrent household UI actions.
+        if action in self._action_handlers:
+            op_key = str(op_id).strip() if op_id else ""
+            op_ctx: Any = nullcontext()
+            if op_key:
+                op_lock = self._inflight_op_locks.setdefault(op_key, asyncio.Lock())
+                self._inflight_op_waiters[op_key] = (
+                    self._inflight_op_waiters.get(op_key, 0) + 1
+                )
+                op_ctx = op_lock
+
+            try:
+                async with op_ctx:
+                    async with self._lock:
+                        if op_key and op_key in self._processed_ops:
+                            return (
+                                self.get_state_for_user(user_id, is_admin=is_admin),
+                                {"deduplicated": True, "op_id": op_key},
+                            )
+                        admin_control_only = bool(
+                            self._data["global_settings"].get("admin_control_only")
+                        )
+                        if enforce_acl and admin_control_only and not is_admin:
+                            raise Unauthorized
+
+                    meta = await self._action_handlers[action](
+                        payload=payload, user=user, is_admin=is_admin or not enforce_acl
+                    )
+
+                    if op_key:
+                        async with self._lock:
+                            if op_key not in self._processed_ops:
+                                self._processed_ops.append(op_key)
+                                self._data["processed_ops"] = list(self._processed_ops)
+                                self.schedule_debounced_save()
+
+                    return self.get_state_for_user(user_id, is_admin=is_admin), (
+                        meta if isinstance(meta, dict) else {}
+                    )
+            finally:
+                if op_key:
+                    rem = self._inflight_op_waiters.get(op_key, 1) - 1
+                    if rem <= 0:
+                        self._inflight_op_waiters.pop(op_key, None)
+                        self._inflight_op_locks.pop(op_key, None)
+                    else:
+                        self._inflight_op_waiters[op_key] = rem
+
         async with self._mutate_lock:
             if op_id and op_id in self._processed_ops:
                 return (
-                    self.get_state_for_user(user_id),
+                    self.get_state_for_user(user_id, is_admin=is_admin),
                     {"deduplicated": True, "op_id": op_id},
-                )
-
-            admin_control_only = bool(
-                self._data["global_settings"].get("admin_control_only")
-            )
-
-            if action in self._action_handlers:
-                if admin_control_only and not is_admin:
-                    raise Unauthorized
-                meta = await self._action_handlers[action](
-                    payload=payload, user=user, is_admin=is_admin
-                )
-                if op_id:
-                    self._processed_ops.append(op_id)
-                    self._data["processed_ops"] = list(self._processed_ops)
-                    self.schedule_debounced_save()
-                return self.get_state_for_user(user_id), (
-                    meta if isinstance(meta, dict) else {}
                 )
 
             save_immediately = False
@@ -765,12 +948,16 @@ class HomeChronicleStoreManager:
             async with self._lock:
                 if op_id and op_id in self._processed_ops:
                     return (
-                        self.get_state_for_user(user_id),
+                        self.get_state_for_user(user_id, is_admin=is_admin),
                         {"deduplicated": True, "op_id": op_id},
                     )
 
+                admin_control_only = bool(
+                    self._data["global_settings"].get("admin_control_only")
+                )
+
                 if action == "update_global_settings":
-                    if not is_admin:
+                    if enforce_acl and not is_admin:
                         raise Unauthorized
                     if payload.get("reset_admin_lock_override"):
                         self._data["global_settings"]["admin_lock"] = bool(
@@ -785,6 +972,57 @@ class HomeChronicleStoreManager:
                             payload["admin_lock"]
                         )
                         self._data["global_settings"]["admin_lock_overridden"] = True
+
+                    if payload.get("reset_access_policies_override"):
+                        for p_key in ACCESS_POLICY_KEYS:
+                            raw_p = payload.get(p_key, DEFAULT_GLOBAL_SETTINGS[p_key])
+                            norm_p = str(raw_p or "").strip().lower()
+                            if norm_p not in ACCESS_POLICIES:
+                                raise ValueError(
+                                    f"Invalid access policy '{raw_p}' for '{p_key}'."
+                                )
+                            self._data["global_settings"][p_key] = norm_p
+                        self._data["global_settings"][
+                            "access_policies_overridden"
+                        ] = False
+                        self._data["global_settings"][
+                            "access_policies_configured"
+                        ] = not bool(payload.get("is_reset_to_defaults"))
+                    else:
+                        updated_any_policy = False
+                        from_base_cfg = bool(payload.get("from_base_config"))
+                        already_overridden = bool(
+                            self._data["global_settings"].get(
+                                "access_policies_overridden"
+                            )
+                        )
+                        already_configured = bool(
+                            self._data["global_settings"].get(
+                                "access_policies_configured"
+                            )
+                        )
+                        if not (
+                            from_base_cfg
+                            and (already_overridden or already_configured)
+                        ):
+                            for p_key in ACCESS_POLICY_KEYS:
+                                if p_key in payload:
+                                    norm_p = str(payload[p_key] or "").strip().lower()
+                                    if norm_p not in ACCESS_POLICIES:
+                                        raise ValueError(
+                                            f"Invalid access policy '{payload[p_key]}' for '{p_key}'."
+                                        )
+                                    self._data["global_settings"][p_key] = norm_p
+                                    updated_any_policy = True
+                            if updated_any_policy:
+                                self._data["global_settings"][
+                                    "access_policies_configured"
+                                ] = True
+                                if not from_base_cfg:
+                                    self._data["global_settings"][
+                                        "access_policies_overridden"
+                                    ] = True
+
                     if "admin_control_only" in payload:
                         self._data["global_settings"]["admin_control_only"] = bool(
                             payload["admin_control_only"]
@@ -799,7 +1037,7 @@ class HomeChronicleStoreManager:
                         )
                     save_immediately = True
                 elif action == "dismiss_setup_banner":
-                    if not is_admin:
+                    if enforce_acl and not is_admin:
                         raise Unauthorized
                     self._data["global_settings"]["setup_banner_dismissed"] = bool(
                         payload.get("dismissed", True)
@@ -810,7 +1048,7 @@ class HomeChronicleStoreManager:
                         self._data["global_settings"].get("admin_lock", True)
                         or admin_control_only
                     )
-                    if card_settings_locked and not is_admin:
+                    if enforce_acl and card_settings_locked and not is_admin:
                         raise Unauthorized
                     card_type = _sanitize_slot_id(
                         payload.get("card_type") or CARD_SLUG, CARD_SLUG
@@ -840,26 +1078,77 @@ class HomeChronicleStoreManager:
                             card_map.pop(old_key, None)
                     save_immediately = True
                 elif action == "dismiss_chat_message":
-                    if admin_control_only and not is_admin:
+                    hide_policy = _normalize_access_policy(
+                        self._data["global_settings"].get("hide_messages_access"),
+                        DEFAULT_GLOBAL_SETTINGS["hide_messages_access"],
+                    )
+                    if enforce_acl and not _is_policy_allowed(
+                        hide_policy,
+                        is_admin=is_admin,
+                        admin_control_only=admin_control_only,
+                    ):
                         raise Unauthorized
                     msg_id = str(
                         payload.get("message_id") or payload.get("id") or ""
                     ).strip()
                     if not msg_id:
                         raise ValueError("Missing 'message_id'")
-                    found = False
-                    for msg in self._data.get("group_chat", []):
-                        if str(msg.get("id")) == msg_id:
-                            msg["dismissed"] = True
-                            found = True
-                            break
+                    found = self.dismiss_chat_message(msg_id, persist=False)
                     meta_extra["dismissed"] = found
                     save_immediately = True
-                elif action == "clear_chat_history":
-                    if not is_admin:
+                elif action == "restore_chat_message":
+                    unhide_policy = _normalize_access_policy(
+                        self._data["global_settings"].get("unhide_messages_access"),
+                        DEFAULT_GLOBAL_SETTINGS["unhide_messages_access"],
+                    )
+                    if enforce_acl and not _is_policy_allowed(
+                        unhide_policy,
+                        is_admin=is_admin,
+                        admin_control_only=admin_control_only,
+                    ):
                         raise Unauthorized
-                    cleared = self.clear_chat_messages()
+                    if payload.get("restore_all"):
+                        restored_count = self.restore_all_chat_messages(persist=False)
+                        meta_extra["restored_count"] = restored_count
+                    else:
+                        msg_id = str(
+                            payload.get("message_id") or payload.get("id") or ""
+                        ).strip()
+                        if not msg_id:
+                            raise ValueError("Missing 'message_id'")
+                        restored_one = self.restore_chat_message(msg_id, persist=False)
+                        meta_extra["restored"] = restored_one
+                    save_immediately = True
+                elif action == "clear_chat_history":
+                    sweep_policy = _normalize_access_policy(
+                        self._data["global_settings"].get("clean_sweep_access"),
+                        DEFAULT_GLOBAL_SETTINGS["clean_sweep_access"],
+                    )
+                    if enforce_acl and not _is_policy_allowed(
+                        sweep_policy,
+                        is_admin=is_admin,
+                        admin_control_only=admin_control_only,
+                    ):
+                        raise Unauthorized
+                    cleared = self.clear_chat_messages(persist=False)
                     meta_extra["cleared_count"] = cleared
+                    meta_extra["can_undo_clear"] = bool(
+                        self._data.get("last_cleared_chat")
+                    )
+                    save_immediately = True
+                elif action == "undo_clear_chat_history":
+                    sweep_policy = _normalize_access_policy(
+                        self._data["global_settings"].get("clean_sweep_access"),
+                        DEFAULT_GLOBAL_SETTINGS["clean_sweep_access"],
+                    )
+                    if enforce_acl and not _is_policy_allowed(
+                        sweep_policy,
+                        is_admin=is_admin,
+                        admin_control_only=admin_control_only,
+                    ):
+                        raise Unauthorized
+                    restored_count = self.undo_clear_chat_messages(persist=False)
+                    meta_extra["restored_count"] = restored_count
                     save_immediately = True
                 else:
                     raise ValueError(f"Unsupported mutation action: {action}")
@@ -870,12 +1159,15 @@ class HomeChronicleStoreManager:
                     self._data["processed_ops"] = list(self._processed_ops)
 
                 if save_immediately and not self._unloaded:
+                    if self._debounce_unsub is not None:
+                        self._debounce_unsub()
+                        self._debounce_unsub = None
                     await self._store.async_save(self._data)
                     self._dirty = False
                 else:
                     self.schedule_debounced_save()
 
-                snapshot = self.get_state_for_user(user_id)
+                snapshot = self.get_state_for_user(user_id, is_admin=is_admin)
 
         self.notify_subscribers()
         return snapshot, {"revision": snapshot["revision"], **meta_extra}

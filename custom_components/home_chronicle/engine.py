@@ -54,6 +54,7 @@ from .discovery import (
     build_auto_cast_member,
     format_entity_live_status,
     infer_effective_device_class,
+    is_disallowed_cast_entity,
     is_entity_currently_active,
     resolve_effective_cast_members,
 )
@@ -257,7 +258,11 @@ class HomeChronicleEngine:
     def _tracked_map(self) -> dict[str, str]:
         raw = self._config.get(CONF_TRACKED_ENTITIES)
         if isinstance(raw, dict):
-            return {str(k).strip(): str(v) for k, v in raw.items() if str(k).strip()}
+            return {
+                str(k).strip(): str(v)
+                for k, v in raw.items()
+                if str(k).strip() and not is_disallowed_cast_entity(str(k))
+            }
         return {}
 
     def _seed_initial_power_regimes(self) -> None:
@@ -361,7 +366,7 @@ class HomeChronicleEngine:
         entity_id = event.data.get("entity_id")
         old_state = event.data.get("old_state")
         new_state = event.data.get("new_state")
-        if not entity_id or new_state is None:
+        if not entity_id or new_state is None or is_disallowed_cast_entity(entity_id):
             return
 
         new_val = str(new_state.state or "").strip()
@@ -615,7 +620,7 @@ class HomeChronicleEngine:
             self._config.get(CONF_AUTO_CAST_APPLIANCES, DEFAULT_AUTO_CAST_APPLIANCES)
         )
         return resolve_effective_cast_members(
-            tracked, manual_cast, auto_cast=auto_cast
+            tracked, manual_cast, auto_cast=auto_cast, hass=self.hass
         )
 
     def _compose_primary_local_line(
@@ -831,6 +836,58 @@ class HomeChronicleEngine:
                         "Easy on the amps, chef."
                     ),
                 }
+
+        # Rivalry 4: Custom user-configured rivals comeback (when not a 3x repeat burst)
+        custom_rivals_raw = str(lead_member.get("custom_rivals") or "").strip()
+        if custom_rivals_raw and burst < REPEAT_BURST_THRESHOLD:
+            rival_tokens = [
+                tok.strip().lower()
+                for tok in custom_rivals_raw.split(",")
+                if tok.strip()
+            ]
+            if rival_tokens:
+                matched_rivals = [
+                    c
+                    for c in cast_list
+                    if c.get("entity_id") != lead_ent
+                    and any(
+                        tok in {
+                            str(c.get("name") or "").strip().lower(),
+                            str(c.get("entity_id") or "").strip().lower(),
+                            str(c.get("role") or "").strip().lower(),
+                        }
+                        or tok in str(c.get("name") or "").strip().lower()
+                        for tok in rival_tokens
+                    )
+                ]
+                if matched_rivals:
+                    matched_rivals.sort(
+                        key=lambda item: (
+                            0
+                            if is_entity_currently_active(
+                                str(item.get("entity_id")),
+                                self.hass.states.get(str(item.get("entity_id"))),
+                            )
+                            else 1
+                        )
+                    )
+                    chosen_rival = matched_rivals[0]
+                    r_ent = str(chosen_rival.get("entity_id") or "")
+                    r_status = format_entity_live_status(
+                        r_ent, self.hass.states.get(r_ent)
+                    )
+                    return {
+                        "sender_type": "entity",
+                        "sender_entity": r_ent,
+                        "sender_name": chosen_rival["name"],
+                        "sender_role": chosen_rival["role"],
+                        "avatar": chosen_rival["avatar"],
+                        "accent_color": chosen_rival["accent_color"],
+                        "message": (
+                            f"Oh sure, {lead_member.get('name')} — meanwhile I am "
+                            f"holding the line at '{r_status}' and taking notes."
+                        ),
+                    }
 
         # First-person House Narrator moderator chime-in on bursts, late nights, or cycle milestones
         if chime_in and (
