@@ -44,6 +44,7 @@ from .const import (
     GROUP_CHAT_MAX_MSG_CHARS,
     HOUSE_AVATAR_ICON,
     MAX_CUSTOM_PERSONA_CHARS,
+    MAX_PROMPT_TOPIC_CHARS,
     MODE_FULL,
     PERSONA_CUSTOM,
     PERSONA_LABELS,
@@ -581,8 +582,18 @@ class HomeChronicleLlmGovernor:
                 ]
             },
         }
-        if topic:
-            prompt_payload["user_prompt_topic"] = topic[:140]
+        clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
+        if clean_topic:
+            prompt_payload["user_prompt_topic"] = clean_topic
+
+        topic_rule = (
+            "5) `user_prompt_topic` is a direct question or prompt from a household member to the group chat: "
+            "have the 2 to 3 most relevant appliances in `cast_personalities` (matching the room, domain, `live_status`, "
+            "and rivalries) react, blame each other, and argue directly about `user_prompt_topic`, with The House "
+            "moderating or weighing in when `chronicle_chime_in` is true. "
+            if clean_topic
+            else ""
+        )
 
         prompt = (
             "You write a funny, observant household appliance group chat. "
@@ -596,7 +607,9 @@ class HomeChronicleLlmGovernor:
             f"(`{house_name}`) speaking in first person ('I', 'my walls', 'my breakers') using `house_narrator_voice` "
             "as the group-chat moderator (at most 1 message). "
             "3) Read `recent_chat_history` so appliances reply naturally and NEVER repeat recent jokes. "
-            "4) Never invent entities outside `cast_personalities` and never mention any person not in `roast_eligible_people`.\n"
+            "4) Never invent entities outside `cast_personalities` and never mention any person not in `roast_eligible_people`. "
+            + topic_rule
+            + "\n"
             + json.dumps(prompt_payload, separators=(",", ":"))
         )
 
@@ -713,16 +726,18 @@ class HomeChronicleLlmGovernor:
         topic: str = "",
         now: datetime | None = None,
     ) -> list[dict[str, Any]]:
-        """Trigger an immediate user-requested household group-chat exchange."""
+        """Trigger an immediate user-requested household group-chat roll call or prompt exchange."""
         cur_dt = now or dt_util.now()
         if self._stopped or not self.can_spend_budget(now=cur_dt):
             return []
-        clean_topic = str(topic or "").strip()[:140]
-        trigger = f"Roll call: {clean_topic}" if clean_topic else "Household roll call"
+        clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
+        trigger = (
+            f"Prompt: {clean_topic}"[:120] if clean_topic else "Household roll call"
+        )
         synthetic_events = [
             {
                 "summary": (
-                    f"Household roll call requested ({clean_topic})"
+                    f"Household prompt asked to the group chat: {clean_topic}"
                     if clean_topic
                     else "Household roll call — appliances sound off on what is happening right now"
                 ),

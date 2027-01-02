@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 DOMAIN: Final = "home_chronicle"
-VERSION: Final = "1.0.4"
+VERSION: Final = "1.0.5"
 CARD_SLUG: Final = "home-chronicle"
 CARD_TITLE: Final = "HomeChronicle"
 
@@ -161,6 +161,7 @@ FLAP_DEBOUNCE_SEC: Final = 5.0
 STATE_SAVE_DEBOUNCE_SEC: Final = 300.0
 GROUP_CHAT_RING_CAP: Final = 60
 GROUP_CHAT_MAX_MSG_CHARS: Final = 180
+MAX_PROMPT_TOPIC_CHARS: Final = 160
 RECENT_CHAT_CONTEXT_LIMIT: Final = 8
 
 # Smart Auto-Discovery rules

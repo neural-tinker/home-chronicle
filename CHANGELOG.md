@@ -4,6 +4,12 @@ All notable changes to **HomeChronicle** (`home-chronicle` / `custom_components/
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2027-01-02
+
+- **Header Pill Reordering & Embedded Cast Grid Chevron:** Places the **AI / Local** status pill to the left of the **House Voice** pill and embeds the collapsible Cast Grid chevron directly inside the House Voice pill whenever Cast Grid access is enabled.
+- **Prompt Household Chat Modal (`MODAL-*`) & Topic-Aware Banter:** Adds a Top-Layer **Prompt Household Chat** `<dialog>` modal (`mdi:forum-plus-outline`) with a default-checked **Household Roll Call** toggle or a `<= 160`-character custom topic prompt so The House and appliances react and argue in both `lite` (topic-aware local banter) and `full` (Assist / Local LLM) modes.
+- **Admin-Only House Voice Switching:** Restricts upper-left House Crest `select.home_chronicle_narrator_persona` More-Info access and backend persona switching to Home Assistant Admins while keeping native More-Info popups active on Cast entity pills and chat appliance avatars.
+
 ## [1.0.4] - 2027-01-02
 
 - **Reverse-Chronological Household Group Chat & Permanent Quick Tip Dismissal:** Displays newest appliance banter threads at the top of the feed with a jump-to-newest button (`mdi:arrow-up`) and a hydration-gated Quick Tip banner that stays permanently dismissed across reloads and dashboard switches once closed.

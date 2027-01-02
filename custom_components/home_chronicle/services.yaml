@@ -1,12 +1,12 @@
 prompt_banter:
   name: "Prompt Household Banter"
-  description: "Trigger an immediate household group-chat exchange across active appliances and The House."
+  description: "Trigger an immediate household group-chat roll call or prompt exchange across active appliances and The House."
   fields:
     topic:
-      name: "Optional Topic"
-      description: "Optional prompt or household situation for the appliances to argue about."
+      name: "Optional Prompt / Topic"
+      description: "Optional prompt or household question (up to 160 characters) for The House and cast appliances to react to and argue about. Leave empty for a roll call."
       required: false
-      example: "Why is the kitchen so warm right now?"
+      example: "Why is the kitchen so hot?"
       selector:
         text: {}
 dismiss_chat_message:

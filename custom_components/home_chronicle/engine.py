@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import date, datetime
 import logging
+import re
 from typing import Any
 import uuid
 
@@ -23,6 +24,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ARCHETYPE_BY_ROLE,
     BUS_EVENT_LORE_TRIGGERED,
     CONF_AUTO_CAST_APPLIANCES,
     CONF_CAST_MEMBERS,
@@ -41,6 +43,7 @@ from .const import (
     FLAP_DEBOUNCE_SEC,
     HOUSE_AVATAR_ICON,
     LOCAL_QUIP_COOLDOWN_SEC,
+    MAX_PROMPT_TOPIC_CHARS,
     MODE_FULL,
     PERSONA_LABELS,
     PERSONA_OFF,
@@ -1042,19 +1045,305 @@ class HomeChronicleEngine:
             self._maybe_dispatch_banter_notification(posted, now=dt_now)
         return posted
 
+    def _select_prompt_speakers(
+        self,
+        cast_list: list[dict[str, str]],
+        clean_topic: str,
+        rev: int,
+    ) -> list[dict[str, str]]:
+        """Pick up to 2 cast speakers (topic-relevant + rival when `clean_topic` is set, else active-first rotation)."""
+        if not cast_list:
+            return []
+
+        active_ids = {
+            str(c.get("entity_id") or "")
+            for c in cast_list
+            if is_entity_currently_active(
+                str(c.get("entity_id")),
+                self.hass.states.get(str(c.get("entity_id"))),
+            )
+        }
+
+        if not clean_topic:
+            active_members = [
+                c for c in cast_list if str(c.get("entity_id") or "") in active_ids
+            ]
+            ordered = active_members + [c for c in cast_list if c not in active_members]
+            first = ordered[rev % len(ordered)]
+            chosen = [first]
+            if len(ordered) >= 2:
+                second = ordered[(rev + 1) % len(ordered)]
+                if second.get("entity_id") != first.get("entity_id"):
+                    chosen.append(second)
+            return chosen
+
+        topic_low = clean_topic.lower()
+        raw_tokens = [
+            tok
+            for tok in re.findall(r"[a-z0-9]+", topic_low)
+            if len(tok) >= 2
+            and tok
+            not in {
+                "the",
+                "and",
+                "why",
+                "how",
+                "who",
+                "what",
+                "when",
+                "where",
+                "are",
+                "was",
+                "were",
+                "for",
+                "with",
+                "this",
+                "that",
+                "here",
+                "now",
+                "right",
+                "from",
+                "into",
+                "sensor",
+                "binary",
+                "switch",
+            }
+        ]
+        token_set = set(raw_tokens)
+
+        semantic_role_hints: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
+            (
+                frozenset(
+                    {
+                        "hot",
+                        "warm",
+                        "heat",
+                        "heating",
+                        "cold",
+                        "cool",
+                        "cooling",
+                        "chill",
+                        "chilly",
+                        "freeze",
+                        "freezing",
+                        "temp",
+                        "temperature",
+                        "ac",
+                        "hvac",
+                        "thermostat",
+                        "draft",
+                        "stuffy",
+                    }
+                ),
+                (
+                    "Kitchen Furnace",
+                    "Hearth Keeper",
+                    "Frost Keeper",
+                    "Breeze Weaver",
+                    "Threshold Warden",
+                ),
+            ),
+            (
+                frozenset(
+                    {
+                        "kitchen",
+                        "cook",
+                        "cooking",
+                        "dinner",
+                        "bake",
+                        "oven",
+                        "stove",
+                        "snack",
+                        "food",
+                        "fridge",
+                        "dish",
+                        "dishes",
+                        "coffee",
+                        "brew",
+                    }
+                ),
+                ("Kitchen Furnace", "Frost Keeper", "Dish Admiral", "Brew Alchemist"),
+            ),
+            (
+                frozenset(
+                    {
+                        "power",
+                        "watt",
+                        "watts",
+                        "amp",
+                        "amps",
+                        "breaker",
+                        "electric",
+                        "bill",
+                        "energy",
+                        "grid",
+                        "surge",
+                        "solar",
+                    }
+                ),
+                (
+                    "Grid Accountant",
+                    "Watt Watcher",
+                    "Tumble Sage",
+                    "Kitchen Furnace",
+                    "Hearth Keeper",
+                ),
+            ),
+            (
+                frozenset(
+                    {
+                        "laundry",
+                        "wash",
+                        "washer",
+                        "dry",
+                        "dryer",
+                        "towel",
+                        "towels",
+                        "clothes",
+                        "spin",
+                        "lint",
+                    }
+                ),
+                ("Suds Captain", "Tumble Sage", "Boiler Titan"),
+            ),
+            (
+                frozenset(
+                    {
+                        "door",
+                        "window",
+                        "open",
+                        "garage",
+                        "lock",
+                        "locked",
+                        "unlocked",
+                        "porch",
+                        "entry",
+                        "patio",
+                    }
+                ),
+                ("Threshold Warden", "Bay Sentinel", "Keymaster", "Hearth Keeper"),
+            ),
+            (
+                frozenset(
+                    {
+                        "loud",
+                        "noise",
+                        "noisy",
+                        "quiet",
+                        "tv",
+                        "music",
+                        "movie",
+                        "speaker",
+                        "volume",
+                    }
+                ),
+                ("Stage Director", "Floor Ranger", "Suds Captain"),
+            ),
+            (
+                frozenset({"light", "lights", "bright", "dark", "lamp"}),
+                ("Lumen Sprite", "Stage Director", "Grid Accountant"),
+            ),
+            (
+                frozenset(
+                    {"clean", "dirty", "crumb", "crumbs", "floor", "vacuum", "dust"}
+                ),
+                ("Floor Ranger", "Dish Admiral"),
+            ),
+            (
+                frozenset({"water", "shower", "bath", "boiler"}),
+                ("Boiler Titan", "Suds Captain", "Dish Admiral"),
+            ),
+            (
+                frozenset({"rain", "storm", "wind", "weather", "outside"}),
+                ("Sky Watcher", "Threshold Warden", "Bay Sentinel", "Hearth Keeper"),
+            ),
+        )
+
+        role_bonus: dict[str, int] = {}
+        for words, hinted_roles in semantic_role_hints:
+            if token_set & words:
+                for rank_idx, r_name in enumerate(hinted_roles):
+                    bonus = max(2, 6 - rank_idx)
+                    role_bonus[r_name] = role_bonus.get(r_name, 0) + bonus
+
+        scored: list[tuple[int, int, dict[str, str]]] = []
+        n_cast = len(cast_list)
+        for idx, member in enumerate(cast_list):
+            ent_id = str(member.get("entity_id") or "")
+            obj_id = ent_id.split(".", 1)[-1].lower()
+            name_low = str(member.get("name") or "").lower()
+            role = str(member.get("role") or "")
+            role_low = role.lower()
+            arch_kw = tuple(
+                str(k).lower()
+                for k in (ARCHETYPE_BY_ROLE.get(role, {}).get("keywords") or ())
+            )
+            score = role_bonus.get(role, 0)
+            for tok in token_set:
+                if (
+                    tok in name_low
+                    or tok in obj_id
+                    or tok in role_low
+                    or any(tok in kw or kw in tok for kw in arch_kw)
+                ):
+                    score += 7
+            if ent_id in active_ids:
+                score += 2
+            rot_tiebreak = -((idx - rev) % n_cast)
+            scored.append((score, rot_tiebreak, member))
+
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        first = scored[0][2]
+        if len(scored) < 2:
+            return [first]
+
+        first_id = str(first.get("entity_id") or "")
+        first_role = str(first.get("role") or "")
+        rival_roles = set(ARCHETYPE_BY_ROLE.get(first_role, {}).get("rival_roles") or ())
+        rival_tokens = [
+            t.strip().lower()
+            for t in str(first.get("rivals") or first.get("custom_rivals") or "").split(
+                ","
+            )
+            if t.strip()
+        ]
+
+        best_second: tuple[int, int, dict[str, str]] | None = None
+        for base_score, tie, cand in scored[1:]:
+            cand_id = str(cand.get("entity_id") or "")
+            if cand_id == first_id:
+                continue
+            cand_role = str(cand.get("role") or "")
+            cand_name_low = str(cand.get("name") or "").strip().lower()
+            rival_boost = 0
+            if cand_role in rival_roles:
+                rival_boost += 5
+            if any(
+                rt == cand_name_low
+                or rt == cand_role.lower()
+                or (cand_name_low and rt in cand_name_low)
+                for rt in rival_tokens
+            ):
+                rival_boost += 6
+            candidate_rank = (base_score + rival_boost, tie, cand)
+            if best_second is None or candidate_rank[:2] > best_second[:2]:
+                best_second = candidate_rank
+
+        return [first, best_second[2]] if best_second is not None else [first]
+
     async def async_prompt_banter(
         self,
         *,
         topic: str = "",
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Nudge an immediate group-chat exchange using Assist/LLM or multi-turn local banter."""
+        """Nudge an immediate group-chat roll call or prompt exchange using Assist/LLM or multi-turn local banter."""
         cur_dt = now or dt_util.now()
         persona = str(self._config.get(CONF_NARRATOR_PERSONA) or DEFAULT_NARRATOR_PERSONA)
         if persona == PERSONA_OFF:
             return {"posted_count": 0, "mode": "muted"}
 
-        clean_topic = str(topic or "").strip()[:140]
+        clean_topic = " ".join(str(topic or "").split())[:MAX_PROMPT_TOPIC_CHARS]
         if self.llm.is_full_mode_enabled() and self.llm.can_spend_budget(now=cur_dt):
             llm_msgs = await self.llm.async_prompt_roll_call(
                 topic=clean_topic, now=cur_dt
@@ -1067,7 +1356,7 @@ class HomeChronicleEngine:
                     "thread_id": llm_msgs[0]["thread_id"],
                 }
 
-        # Local roll-call exchange: pick up to 2 cast members (active ones first) + The House
+        # Local roll-call or topic-prompt exchange: pick up to 2 cast members + The House
         cast_list = self._resolve_cast()
         house_name = str(self._config.get(CONF_HOUSE_NAME) or DEFAULT_HOUSE_NAME)
         persona_label = PERSONA_LABELS.get(persona, "Observant Home")
@@ -1075,27 +1364,38 @@ class HomeChronicleEngine:
             self._config.get(CONF_CHRONICLE_CHIME_IN, DEFAULT_CHRONICLE_CHIME_IN)
         )
         thread_id = f"thr_{uuid.uuid4().hex[:8]}"
-        trigger = f"Roll call: {clean_topic}" if clean_topic else "Household roll call"
+        trigger = (
+            f"Prompt: {clean_topic}"[:120] if clean_topic else "Household roll call"
+        )
         ts_iso = cur_dt.isoformat()
         posted: list[dict[str, Any]] = []
 
         if cast_list:
-            # Rotate selection using revision so repeated taps feature different appliances
             rev = int(self.store.data.get("revision") or 0)
-            active_members = [
-                c
-                for c in cast_list
-                if is_entity_currently_active(
-                    str(c.get("entity_id")),
-                    self.hass.states.get(str(c.get("entity_id"))),
-                )
-            ]
-            ordered = active_members + [c for c in cast_list if c not in active_members]
-            first = ordered[rev % len(ordered)]
+            speakers = self._select_prompt_speakers(cast_list, clean_topic, rev)
+            first = speakers[0]
             f_ent = str(first.get("entity_id") or "")
             f_st = self.hass.states.get(f_ent)
             f_status = format_entity_live_status(f_ent, f_st)
-            topic_note = f" on '{clean_topic}'" if clean_topic else ""
+            f_active = is_entity_currently_active(f_ent, f_st)
+            topic_excerpt = (
+                clean_topic[:72].rstrip() + "…"
+                if len(clean_topic) > 72
+                else clean_topic
+            )
+            first_line = (
+                (
+                    f'Re "{topic_excerpt}" — yes I am at \'{f_status}\', and I am just '
+                    "doing my job around here!"
+                    if f_active
+                    else f'Re "{topic_excerpt}" — do not pin that on me, I am sitting at \'{f_status}\'!'
+                )
+                if clean_topic
+                else (
+                    f"Checking in: currently sitting at '{f_status}' and "
+                    "doing all the real work around here."
+                )
+            )
             m1 = self.store.append_chat_message(
                 sender_type="entity",
                 sender_entity=f_ent,
@@ -1104,10 +1404,7 @@ class HomeChronicleEngine:
                 avatar=str(first.get("avatar") or "mdi:robot-happy-outline"),
                 accent_color=str(first.get("accent_color") or ""),
                 thread_id=thread_id,
-                message=(
-                    f"Checking in{topic_note}: currently sitting at '{f_status}' and "
-                    "doing all the real work around here."
-                ),
+                message=first_line,
                 trigger_context=trigger,
                 is_roast=False,
                 ts_iso=ts_iso,
@@ -1115,30 +1412,35 @@ class HomeChronicleEngine:
             if m1 is not None:
                 posted.append(m1)
 
-            if len(ordered) >= 2:
-                second = ordered[(rev + 1) % len(ordered)]
-                if second.get("entity_id") != first.get("entity_id"):
-                    s_ent = str(second.get("entity_id") or "")
-                    s_st = self.hass.states.get(s_ent)
-                    s_status = format_entity_live_status(s_ent, s_st)
-                    m2 = self.store.append_chat_message(
-                        sender_type="entity",
-                        sender_entity=s_ent,
-                        sender_name=str(second.get("name") or s_ent),
-                        sender_role=str(second.get("role") or ""),
-                        avatar=str(second.get("avatar") or "mdi:robot-happy-outline"),
-                        accent_color=str(second.get("accent_color") or ""),
-                        thread_id=thread_id,
-                        message=(
-                            f"Please, {first.get('name')} — I am holding steady at "
-                            f"'{s_status}' without bragging about it."
-                        ),
-                        trigger_context=trigger,
-                        is_roast=False,
-                        ts_iso=ts_iso,
+            if len(speakers) >= 2:
+                second = speakers[1]
+                s_ent = str(second.get("entity_id") or "")
+                s_st = self.hass.states.get(s_ent)
+                s_status = format_entity_live_status(s_ent, s_st)
+                second_line = (
+                    f"Oh sure, {first.get('name')}! Meanwhile I am dealing with the "
+                    f"fallout at '{s_status}' — check your own corner first."
+                    if clean_topic
+                    else (
+                        f"Please, {first.get('name')} — I am holding steady at "
+                        f"'{s_status}' without bragging about it."
                     )
-                    if m2 is not None:
-                        posted.append(m2)
+                )
+                m2 = self.store.append_chat_message(
+                    sender_type="entity",
+                    sender_entity=s_ent,
+                    sender_name=str(second.get("name") or s_ent),
+                    sender_role=str(second.get("role") or ""),
+                    avatar=str(second.get("avatar") or "mdi:robot-happy-outline"),
+                    accent_color=str(second.get("accent_color") or ""),
+                    thread_id=thread_id,
+                    message=second_line,
+                    trigger_context=trigger,
+                    is_roast=False,
+                    ts_iso=ts_iso,
+                )
+                if m2 is not None:
+                    posted.append(m2)
 
         if chime_in or not posted:
             active_total = sum(
@@ -1149,15 +1451,26 @@ class HomeChronicleEngine:
                     self.hass.states.get(str(c.get("entity_id"))),
                 )
             )
-            house_line = (
-                f"Roll call under my roof: {len(cast_list)} personalities on the roster "
-                f"({active_total} active right now), and everyone still has an opinion."
-                if cast_list
-                else (
+            if not cast_list:
+                house_line = (
                     "My group chat is ready — open Cast & AI Setup to pick 10 to 20 "
                     "household appliances so they can start bantering."
                 )
-            )
+            elif clean_topic:
+                topic_short = (
+                    clean_topic[:64].rstrip() + "…"
+                    if len(clean_topic) > 64
+                    else clean_topic
+                )
+                house_line = (
+                    f'One question ("{topic_short}") and my appliances are already '
+                    f"pointing fingers — {active_total} of {len(cast_list)} active under my roof."
+                )
+            else:
+                house_line = (
+                    f"Roll call under my roof: {len(cast_list)} personalities on the roster "
+                    f"({active_total} active right now), and everyone still has an opinion."
+                )
             mh = self.store.append_chat_message(
                 sender_type="chronicle",
                 sender_entity=None,

@@ -64,6 +64,7 @@ from .const import (
     MAX_DAILY_LLM_CAP,
     MAX_GLOBAL_BANTER_COOLDOWN_MIN,
     MAX_PER_ENTITY_COOLDOWN_MIN,
+    MAX_PROMPT_TOPIC_CHARS,
     MIN_BATCH_WINDOW_SEC,
     MIN_DAILY_LLM_CAP,
     MIN_GLOBAL_BANTER_COOLDOWN_MIN,
@@ -117,13 +118,13 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 PROMPT_BANTER_UI_DESCRIPTION: dict[str, Any] = {
     "name": "Prompt Household Banter",
-    "description": "Trigger an immediate household group-chat exchange across active appliances and The House.",
+    "description": "Trigger an immediate household group-chat roll call or prompt exchange across active appliances and The House.",
     "fields": {
         "topic": {
-            "name": "Optional Topic",
-            "description": "Optional prompt or household situation for the appliances to argue about.",
+            "name": "Optional Prompt / Topic",
+            "description": "Optional prompt or household question (up to 160 characters) for The House and cast appliances to react to and argue about. Leave empty for a roll call.",
             "required": False,
-            "example": "Why is the kitchen so warm right now?",
+            "example": "Why is the kitchen so hot?",
             "selector": {"text": {}},
         }
     },
@@ -294,7 +295,9 @@ def _register_services(hass: HomeAssistant) -> None:
             and not bool(getattr(caller, "is_admin", False))
         ):
             raise Unauthorized(context=call.context, user_id=call.context.user_id)
-        topic = str(call.data.get("topic") or "").strip()
+        topic = " ".join(str(call.data.get("topic") or "").split())[
+            :MAX_PROMPT_TOPIC_CHARS
+        ]
         result = await rt.engine.async_prompt_banter(topic=topic)
         if call.return_response:
             return result
@@ -444,7 +447,9 @@ async def async_setup_entry(
     async def _ws_prompt_banter(
         payload: dict[str, Any], **_kwargs: Any
     ) -> dict[str, Any]:
-        topic = str(payload.get("topic") or "").strip()[:140]
+        topic = " ".join(str(payload.get("topic") or "").split())[
+            :MAX_PROMPT_TOPIC_CHARS
+        ]
         return await engine.async_prompt_banter(topic=topic)
 
     async def _ws_suggest_cast_entities(

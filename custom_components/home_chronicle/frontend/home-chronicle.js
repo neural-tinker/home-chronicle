@@ -1,6 +1,6 @@
 /*!
  * HomeChronicle (home-chronicle)
- * @version 1.0.4
+ * @version 1.0.5
  * @author neural-tinker
  * @license MIT
  * Copyright (c) 2027 neural-tinker
@@ -10,7 +10,7 @@
 const CARD_TAG = "home-chronicle";
 const EDITOR_TAG = `${CARD_TAG}-editor`;
 const CARD_TITLE = "HomeChronicle";
-const CARD_VERSION = "1.0.4";
+const CARD_VERSION = "1.0.5";
 const CARD_DESCRIPTION =
   "Household appliance group chat moderated in first person by your home itself.";
 const DOMAIN = "home_chronicle";
@@ -22,6 +22,7 @@ const SAVE_DEBOUNCE_MS = 400;
 const HOUSE_AVATAR_ICON = "mdi:home-heart";
 const MAX_CAST_PERSONALITIES = 25;
 const MAX_CAST_RIVALS_CHARS = 160;
+const MAX_PROMPT_TOPIC_CHARS = 160;
 
 // Populated automatically by `/ha publish` if `frontend/assets/*` exists
 const INLINE_ASSETS = Object.freeze({});
@@ -2007,6 +2008,7 @@ class HomeChronicleCard extends HTMLElement {
     this._statusBannerTimer = null;
     this._localBannerDismissed = readLocalSetupBannerDismissed();
     this._setupSubmitting = false;
+    this._promptBanterInFlight = false;
     this._setupDraftCast = [];
     this._editingCastIndex = -1;
     this._editingCastCustomAvatar = "";
@@ -2684,6 +2686,7 @@ class HomeChronicleCard extends HTMLElement {
       banner: `${this._statusBannerTone}:${this._statusBannerText}:${this._statusBannerUndoLabel}`,
       dismissed: Boolean(this._localBannerDismissed || setup.setup_banner_dismissed),
       isAdmin: this._isCurrentUserAdmin(),
+      promptBusy: Boolean(this._promptBanterInFlight),
       castExp: Boolean(this._castExpanded),
       showHid: Boolean(this._showHiddenMessages),
       canUndoClr: Boolean(state?.can_undo_clear),
@@ -5214,7 +5217,8 @@ class HomeChronicleCard extends HTMLElement {
           gap: 10px;
           min-width: 0;
         }
-        .house-crest-btn {
+        .house-crest-btn,
+        .house-crest-badge {
           appearance: none;
           width: 36px;
           height: 36px;
@@ -5225,12 +5229,18 @@ class HomeChronicleCard extends HTMLElement {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          cursor: pointer;
           flex-shrink: 0;
+          box-sizing: border-box;
+        }
+        .house-crest-btn {
+          cursor: pointer;
           transition: background-color 0.15s ease;
         }
         .house-crest-btn:hover {
           background: color-mix(in srgb, var(--hc-primary) 22%, var(--hc-bg));
+        }
+        .house-crest-badge {
+          cursor: default;
         }
         .hero-titles {
           display: flex;
@@ -5272,6 +5282,22 @@ class HomeChronicleCard extends HTMLElement {
           font-weight: 600;
           font-variant-numeric: tabular-nums;
         }
+        .meta-pill-toggle {
+          appearance: none;
+          cursor: pointer;
+          padding-inline-end: 7px;
+          transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+        }
+        .meta-pill-toggle:hover {
+          color: var(--hc-text);
+          border-color: color-mix(in srgb, var(--hc-primary) 45%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 7%, var(--hc-bg));
+        }
+        .meta-pill-toggle[data-active="true"] {
+          color: var(--hc-text);
+          border-color: color-mix(in srgb, var(--hc-primary) 52%, var(--hc-border));
+          background: color-mix(in srgb, var(--hc-primary) 13%, var(--hc-bg));
+        }
         .meta-pill[data-tone="active"] {
           color: var(--hc-text);
           border-color: color-mix(in srgb, var(--hc-success) 45%, var(--hc-border));
@@ -5280,6 +5306,15 @@ class HomeChronicleCard extends HTMLElement {
         .meta-pill ha-icon {
           --mdc-icon-size: 13px;
           color: var(--state-icon-color, var(--hc-primary));
+        }
+        .meta-pill ha-icon.pill-chevron {
+          --mdc-icon-size: 14px;
+          margin-inline-start: 1px;
+          color: var(--hc-muted);
+        }
+        .meta-pill-toggle:hover ha-icon.pill-chevron,
+        .meta-pill-toggle[data-active="true"] ha-icon.pill-chevron {
+          color: var(--hc-primary);
         }
         .meta-pill[data-tone="active"] ha-icon {
           color: var(--hc-success);
@@ -5306,6 +5341,10 @@ class HomeChronicleCard extends HTMLElement {
         .icon-action-btn[data-active="true"] {
           color: var(--hc-primary);
           background: color-mix(in srgb, var(--hc-primary) 14%, transparent);
+        }
+        .icon-action-btn:disabled {
+          opacity: 0.45;
+          cursor: progress;
         }
         .icon-action-btn.subtle {
           width: 26px;
@@ -5702,6 +5741,7 @@ class HomeChronicleCard extends HTMLElement {
           cursor: pointer;
         }
         .house-crest-btn:focus-visible,
+        .meta-pill-toggle:focus-visible,
         .icon-action-btn:focus-visible,
         .cast-pill:focus-visible,
         .banner-undo-btn:focus-visible,
@@ -6584,6 +6624,50 @@ class HomeChronicleCard extends HTMLElement {
           accent-color: var(--primary-color, #03a9f4);
           flex-shrink: 0;
         }
+        .prompt-modal-stack {
+          display: flex;
+          flex-direction: column;
+          gap: 13px;
+        }
+        .prompt-rollcall-box {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.15));
+          background: var(--secondary-background-color, #f5f5f5);
+        }
+        .setup-field textarea:disabled,
+        .setup-field input:disabled {
+          opacity: 0.58;
+          cursor: not-allowed;
+          background: var(--secondary-background-color, #f5f5f5);
+          color: var(--disabled-text-color, #9e9e9e);
+        }
+        .setup-field textarea[aria-invalid="true"] {
+          border-color: var(--error-color, #db4437);
+        }
+        .prompt-topic-textarea {
+          resize: vertical;
+          min-height: 76px;
+          max-height: 180px;
+          line-height: 1.42;
+        }
+        @media (pointer: coarse), (max-width: 600px) {
+          .prompt-topic-textarea {
+            font-size: 16px;
+          }
+        }
+        .prompt-char-counter {
+          font-size: 11px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: var(--secondary-text-color, #727272);
+        }
+        .prompt-char-counter[data-near-limit="true"] {
+          color: var(--warning-color, #ffa600);
+        }
       </style>
       <ha-card>
         <div class="viewport" data-role="viewport">
@@ -6836,6 +6920,41 @@ class HomeChronicleCard extends HTMLElement {
             <div class="ha-modal-body" data-role="clear-confirm-body"></div>
           </form>
         </dialog>
+
+        <dialog
+          class="ha-modal ha-sub-modal"
+          data-role="prompt-banter-modal"
+          data-modal-kind="form"
+          aria-labelledby="prompt-banter-title"
+        >
+          <form class="ha-modal-surface" data-role="prompt-banter-form" novalidate>
+            <header class="ha-modal-header" data-role="modal-header">
+              <button
+                type="button"
+                class="ha-modal-icon-btn"
+                data-modal-action="close"
+                data-haptic="light"
+                aria-label="Cancel"
+                title="Cancel"
+              >
+                <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+              </button>
+              <h1 class="ha-modal-title" id="prompt-banter-title">Prompt Household Chat</h1>
+              <div class="ha-modal-actions">
+                <button
+                  type="submit"
+                  class="ha-modal-confirm-btn"
+                  data-modal-action="confirm"
+                  aria-label="Send Prompt"
+                  title="Send Prompt"
+                >
+                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                </button>
+              </div>
+            </header>
+            <div class="ha-modal-body" data-role="prompt-banter-body"></div>
+          </form>
+        </dialog>
       </ha-card>
     `;
 
@@ -7028,6 +7147,25 @@ class HomeChronicleCard extends HTMLElement {
       });
     }
 
+    const promptDlg = this.shadowRoot.querySelector('[data-role="prompt-banter-modal"]');
+    const promptForm = this.shadowRoot.querySelector('[data-role="prompt-banter-form"]');
+    if (promptDlg) {
+      const promptClose = promptDlg.querySelector('[data-modal-action="close"]');
+      promptClose?.addEventListener("click", () => {
+        promptDlg.close();
+      });
+      promptDlg.addEventListener("click", (ev) => {
+        if (ev.target === promptDlg) {
+          promptDlg.close();
+        }
+      });
+    }
+    if (promptForm) {
+      promptForm.addEventListener("submit", (ev) => {
+        this._handlePromptBanterModalSubmit(ev);
+      });
+    }
+
     this._domBuilt = true;
   }
 
@@ -7037,24 +7175,232 @@ class HomeChronicleCard extends HTMLElement {
     feed.scrollTop = 0;
   }
 
-  async _handlePromptBanter() {
-    const res = await this._invokeBackendAction("prompt_banter", {}, "prompt_banter");
-    if (res) {
-      this._stickToTop = true;
-      this._scrollToLatestMessage();
-      const modeUsed = String(res.meta?.mode || "lite");
-      if (modeUsed === "muted") {
-        this._showTransientBanner(
-          "House Voice is currently paused — enable a House Voice in Cast & AI Setup.",
-          "warn"
-        );
-      } else {
-        this._showTransientBanner(
-          modeUsed === "full"
-            ? "Assist / LLM posted a fresh household banter exchange!"
-            : "Posted a live appliance roll-call exchange!",
-          "success"
-        );
+  _openPromptBanterModal() {
+    const dlg = this.shadowRoot?.querySelector('[data-role="prompt-banter-modal"]');
+    const formEl = this.shadowRoot?.querySelector('[data-role="prompt-banter-form"]');
+    const bodyEl = dlg?.querySelector('[data-role="prompt-banter-body"]');
+    if (!dlg || !bodyEl) return;
+
+    const state = this._resolveEffectiveState();
+    const house = state.house || {};
+    const houseNameStr = String(house.name || "The House");
+    const isFullAi = house.operating_mode === "full";
+
+    bodyEl.replaceChildren();
+
+    const stack = document.createElement("div");
+    stack.className = "prompt-modal-stack";
+
+    const rollCallBox = document.createElement("div");
+    rollCallBox.className = "prompt-rollcall-box";
+
+    const rollCallLabel = document.createElement("label");
+    rollCallLabel.className = "setup-checkbox-row";
+    rollCallLabel.htmlFor = "hc-prompt-roll-call";
+
+    const rollCallCb = document.createElement("input");
+    rollCallCb.type = "checkbox";
+    rollCallCb.id = "hc-prompt-roll-call";
+    rollCallCb.name = "roll_call";
+    rollCallCb.dataset.role = "prompt-roll-call-cb";
+    rollCallCb.checked = true;
+
+    const rollCallSpan = document.createElement("span");
+    rollCallSpan.textContent = "Just send a household roll call";
+    rollCallLabel.append(rollCallCb, rollCallSpan);
+
+    const rollCallHint = document.createElement("div");
+    rollCallHint.className = "setup-field-hint";
+    rollCallHint.textContent =
+      `Have active appliances and ${houseNameStr} sound off on what is happening right now. ` +
+      "Uncheck to type a specific prompt or question for the cast to react and argue about.";
+    rollCallBox.append(rollCallLabel, rollCallHint);
+
+    const topicField = document.createElement("div");
+    topicField.className = "setup-field";
+
+    const labelRow = document.createElement("div");
+    labelRow.className = "setup-label-row";
+
+    const topicLabel = document.createElement("label");
+    topicLabel.className = "setup-label";
+    topicLabel.htmlFor = "hc-prompt-topic-input";
+    topicLabel.textContent = `Prompt for ${houseNameStr} & Cast`;
+
+    const counterEl = document.createElement("span");
+    counterEl.className = "prompt-char-counter";
+    counterEl.id = "hc-prompt-char-counter";
+    counterEl.dataset.role = "prompt-char-counter";
+    counterEl.textContent = `0 / ${MAX_PROMPT_TOPIC_CHARS}`;
+    labelRow.append(topicLabel, counterEl);
+
+    const topicInput = document.createElement("textarea");
+    topicInput.id = "hc-prompt-topic-input";
+    topicInput.name = "topic";
+    topicInput.className = "prompt-topic-textarea";
+    topicInput.dataset.role = "prompt-topic-input";
+    topicInput.rows = 3;
+    topicInput.maxLength = MAX_PROMPT_TOPIC_CHARS;
+    topicInput.placeholder = "Why is the kitchen so hot?";
+    topicInput.disabled = true;
+    topicInput.setAttribute(
+      "aria-describedby",
+      "hc-prompt-topic-hint hc-prompt-char-counter"
+    );
+
+    const topicHint = document.createElement("div");
+    topicHint.className = "setup-field-hint";
+    topicHint.id = "hc-prompt-topic-hint";
+    topicHint.textContent = isFullAi
+      ? "Assist / LLM will have the most relevant cast appliances and The House react and argue in character."
+      : "Built-in Local Banter will match relevant cast appliances, their rivals, and The House to debate your prompt.";
+
+    topicField.append(labelRow, topicInput, topicHint);
+
+    const errBox = document.createElement("div");
+    errBox.className = "setup-status-msg";
+    errBox.dataset.role = "prompt-form-error";
+    errBox.dataset.tone = "error";
+    errBox.setAttribute("role", "alert");
+    errBox.hidden = true;
+
+    const clearError = () => {
+      errBox.hidden = true;
+      errBox.textContent = "";
+      topicInput.removeAttribute("aria-invalid");
+    };
+
+    const syncCounter = () => {
+      const len = topicInput.value.length;
+      counterEl.textContent = `${len} / ${MAX_PROMPT_TOPIC_CHARS}`;
+      counterEl.dataset.nearLimit = String(len >= MAX_PROMPT_TOPIC_CHARS - 15);
+    };
+
+    rollCallCb.addEventListener("change", () => {
+      this._haptic("selection");
+      const isRollCall = Boolean(rollCallCb.checked);
+      topicInput.disabled = isRollCall;
+      clearError();
+      if (!isRollCall) {
+        topicInput.focus();
+      }
+    });
+
+    topicInput.addEventListener("input", () => {
+      syncCounter();
+      if (topicInput.value.trim().length > 0) {
+        clearError();
+      }
+    });
+
+    topicInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        if (ev.isComposing || ev.keyCode === 229) {
+          return;
+        }
+        if (typeof formEl?.requestSubmit === "function") {
+          formEl.requestSubmit();
+        } else {
+          this._handlePromptBanterModalSubmit(ev);
+        }
+      }
+    });
+
+    stack.append(rollCallBox, topicField, errBox);
+    bodyEl.appendChild(stack);
+    syncCounter();
+    this._openModalDialog(dlg);
+  }
+
+  _handlePromptBanterModalSubmit(event) {
+    event?.preventDefault?.();
+    const dlg = this.shadowRoot?.querySelector('[data-role="prompt-banter-modal"]');
+    if (!dlg) return;
+    const rollCallCb = dlg.querySelector('[data-role="prompt-roll-call-cb"]');
+    const topicInput = dlg.querySelector('[data-role="prompt-topic-input"]');
+    const errBox = dlg.querySelector('[data-role="prompt-form-error"]');
+
+    if (this._promptBanterInFlight) {
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent =
+          "A household prompt is already in flight — wait a moment for the cast to reply.";
+      }
+      this._haptic("warning");
+      return;
+    }
+
+    const isRollCall = rollCallCb ? Boolean(rollCallCb.checked) : true;
+    const rawTopic = topicInput ? String(topicInput.value || "") : "";
+    const cleanTopic = rawTopic.replace(/\s+/g, " ").trim().slice(0, MAX_PROMPT_TOPIC_CHARS);
+
+    if (!isRollCall && !cleanTopic) {
+      if (errBox) {
+        errBox.hidden = false;
+        errBox.textContent =
+          "Enter a prompt message for the house & cast, or check 'Just send a household roll call'.";
+      }
+      if (topicInput) {
+        topicInput.setAttribute("aria-invalid", "true");
+        topicInput.focus();
+      }
+      this._haptic("warning");
+      return;
+    }
+
+    dlg.close();
+    this._handlePromptBanter({ topic: isRollCall ? "" : cleanTopic });
+  }
+
+  async _handlePromptBanter({ topic = "" } = {}) {
+    if (this._promptBanterInFlight) return;
+    this._promptBanterInFlight = true;
+    const openBtnBefore = this.shadowRoot?.querySelector('[data-role="open-prompt-modal"]');
+    if (openBtnBefore) {
+      openBtnBefore.disabled = true;
+    }
+    const cleanTopic = String(topic || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_PROMPT_TOPIC_CHARS);
+    const payload = cleanTopic ? { topic: cleanTopic } : {};
+    try {
+      const res = await this._invokeBackendAction("prompt_banter", payload, "prompt_banter");
+      if (!this.isConnected) return;
+      if (res) {
+        this._stickToTop = true;
+        this._scrollToLatestMessage();
+        const modeUsed = String(res.meta?.mode || "lite");
+        if (modeUsed === "muted") {
+          this._showTransientBanner(
+            "House Voice is currently paused — enable a House Voice in Cast & AI Setup.",
+            "warn"
+          );
+        } else if (cleanTopic) {
+          this._showTransientBanner(
+            modeUsed === "full"
+              ? "Assist / LLM cast reacted to your prompt!"
+              : "The house & cast weighed in on your prompt!",
+            "success"
+          );
+        } else {
+          this._showTransientBanner(
+            modeUsed === "full"
+              ? "Assist / LLM posted a fresh household roll-call exchange!"
+              : "Posted a live appliance roll-call exchange!",
+            "success"
+          );
+        }
+      }
+    } finally {
+      this._promptBanterInFlight = false;
+      if (this.isConnected && !this._pickerPreviewMode) {
+        const openBtnAfter = this.shadowRoot?.querySelector('[data-role="open-prompt-modal"]');
+        if (openBtnAfter) {
+          openBtnAfter.disabled = false;
+          openBtnAfter.title = "Prompt Household Chat or Roll Call";
+        }
       }
     }
   }
@@ -7228,7 +7574,7 @@ class HomeChronicleCard extends HTMLElement {
     let capturedFocusKey = "";
     if (activeEl && typeof activeEl.closest === "function") {
       const inModalOrDrawer = activeEl.closest(
-        '[data-role="setup-modal"], [data-role="suggest-cast-modal"], [data-role="cast-member-modal"], [data-role="clear-confirm-modal"], [data-role="settings-drawer"]'
+        '[data-role="setup-modal"], [data-role="suggest-cast-modal"], [data-role="cast-member-modal"], [data-role="clear-confirm-modal"], [data-role="prompt-banter-modal"], [data-role="settings-drawer"]'
       );
       if (!inModalOrDrawer) {
         const focusOwner = activeEl.closest("[data-focus-key]");
@@ -7298,18 +7644,33 @@ class HomeChronicleCard extends HTMLElement {
       if (this._config.show_header) {
         const titleGroup = document.createElement("div");
         titleGroup.className = "hero-title-group";
+        const houseNameStr = String(house.name || "The House");
 
-        const houseBtn = document.createElement("button");
-        houseBtn.type = "button";
-        houseBtn.className = "house-crest-btn";
-        houseBtn.dataset.haptic = "light";
-        houseBtn.dataset.focusKey = "hero-house";
-        houseBtn.title = `${String(house.name || "The House")} — Inspect House Voice Entity`;
-        houseBtn.setAttribute("aria-label", "Inspect House Voice Entity");
-        houseBtn.appendChild(createIcon(HOUSE_AVATAR_ICON));
-        houseBtn.addEventListener("click", () => {
-          dispatchHaMoreInfo(this, `select.${DOMAIN}_narrator_persona`);
-        });
+        let houseCrestEl;
+        if (isAdmin) {
+          const houseBtn = document.createElement("button");
+          houseBtn.type = "button";
+          houseBtn.className = "house-crest-btn";
+          houseBtn.dataset.role = "house-crest";
+          houseBtn.dataset.haptic = "light";
+          houseBtn.dataset.focusKey = "hero-house";
+          houseBtn.title = `${houseNameStr} — Inspect House Voice Entity`;
+          houseBtn.setAttribute("aria-label", "Inspect House Voice Entity");
+          houseBtn.appendChild(createIcon(HOUSE_AVATAR_ICON));
+          houseBtn.addEventListener("click", () => {
+            if (!this._isCurrentUserAdmin()) return;
+            dispatchHaMoreInfo(this, `select.${DOMAIN}_narrator_persona`);
+          });
+          houseCrestEl = houseBtn;
+        } else {
+          const houseBadge = document.createElement("div");
+          houseBadge.className = "house-crest-badge";
+          houseBadge.dataset.role = "house-crest";
+          houseBadge.title = houseNameStr;
+          houseBadge.setAttribute("aria-hidden", "true");
+          houseBadge.appendChild(createIcon(HOUSE_AVATAR_ICON));
+          houseCrestEl = houseBadge;
+        }
 
         const titlesWrap = document.createElement("div");
         titlesWrap.className = "hero-titles";
@@ -7320,27 +7681,18 @@ class HomeChronicleCard extends HTMLElement {
 
         const subtitle = document.createElement("div");
         subtitle.className = "house-subtitle";
-        const houseNameStr = String(house.name || "The House");
         subtitle.textContent = `${houseNameStr} · ${castTotal} personalities · ${activeTotal} active`;
 
         titlesWrap.append(mainTitle, subtitle);
-        titleGroup.append(houseBtn, titlesWrap);
+        titleGroup.append(houseCrestEl, titlesWrap);
 
         const controlsWrap = document.createElement("div");
         controlsWrap.className = "hero-controls";
 
         if (this._config.show_budget_badge) {
-          const personaId = String(house.narrator_persona || "observant_home");
-          const personaPill = document.createElement("span");
-          personaPill.className = "meta-pill";
-          personaPill.title = `House Narrator Voice: ${PERSONA_DISPLAY[personaId] || personaId}`;
-          const personaSpan = document.createElement("span");
-          personaSpan.textContent = PERSONA_DISPLAY[personaId] || personaId;
-          personaPill.append(createIcon(HOUSE_AVATAR_ICON), personaSpan);
-          controlsWrap.appendChild(personaPill);
-
           const modeEl = document.createElement("span");
           modeEl.className = "meta-pill";
+          modeEl.dataset.role = "ai-usage-pill";
           if (house.operating_mode === "full") {
             const rem = Number(budget.remaining ?? 0);
             const cap = Number(budget.daily_cap ?? 40);
@@ -7356,21 +7708,71 @@ class HomeChronicleCard extends HTMLElement {
             modeEl.append(createIcon("mdi:shield-check-outline"), bSpan);
           }
           controlsWrap.appendChild(modeEl);
-        }
 
-        if (canViewCastGrid) {
+          const personaId = String(house.narrator_persona || "observant_home");
+          const personaLabel = PERSONA_DISPLAY[personaId] || personaId;
+          const personaSpan = document.createElement("span");
+          personaSpan.textContent = personaLabel;
+
+          if (canViewCastGrid) {
+            const personaToggleBtn = document.createElement("button");
+            personaToggleBtn.type = "button";
+            personaToggleBtn.className = "meta-pill meta-pill-toggle";
+            personaToggleBtn.dataset.role = "toggle-cast";
+            personaToggleBtn.dataset.haptic = "light";
+            personaToggleBtn.dataset.active = String(Boolean(this._castExpanded));
+            personaToggleBtn.dataset.focusKey = "toolbar:toggle-cast";
+            personaToggleBtn.setAttribute(
+              "aria-expanded",
+              String(Boolean(this._castExpanded))
+            );
+            personaToggleBtn.setAttribute("aria-controls", "hc-cast-grid");
+            const toggleLabel = this._castExpanded
+              ? `${personaLabel} — Hide Cast (${castTotal} · ${activeTotal} active)`
+              : `${personaLabel} — Show Cast (${castTotal} · ${activeTotal} active)`;
+            personaToggleBtn.title = toggleLabel;
+            personaToggleBtn.setAttribute("aria-label", toggleLabel);
+            const chevronIcon = createIcon(
+              this._castExpanded ? "mdi:chevron-up" : "mdi:chevron-down"
+            );
+            chevronIcon.classList.add("pill-chevron");
+            personaToggleBtn.append(
+              createIcon(HOUSE_AVATAR_ICON),
+              personaSpan,
+              chevronIcon
+            );
+            personaToggleBtn.addEventListener("click", () => {
+              this._castExpanded = !this._castExpanded;
+              this._renderContent();
+            });
+            controlsWrap.appendChild(personaToggleBtn);
+          } else {
+            const personaPill = document.createElement("span");
+            personaPill.className = "meta-pill";
+            personaPill.dataset.role = "house-voice-pill";
+            personaPill.title = `House Narrator Voice: ${personaLabel}`;
+            personaPill.append(createIcon(HOUSE_AVATAR_ICON), personaSpan);
+            controlsWrap.appendChild(personaPill);
+          }
+        } else if (canViewCastGrid) {
           controlsWrap.appendChild(this._buildCastToggleBtn(castTotal, activeTotal));
         }
 
         const nudgeBtn = document.createElement("button");
         nudgeBtn.type = "button";
         nudgeBtn.className = "icon-action-btn";
+        nudgeBtn.dataset.role = "open-prompt-modal";
+        nudgeBtn.dataset.haptic = "light";
         nudgeBtn.dataset.focusKey = "toolbar:nudge";
-        nudgeBtn.title = "Prompt Household Roll Call & Banter";
-        nudgeBtn.setAttribute("aria-label", "Prompt Household Banter");
+        nudgeBtn.disabled = Boolean(this._promptBanterInFlight);
+        nudgeBtn.title = this._promptBanterInFlight
+          ? "Prompt in progress…"
+          : "Prompt Household Chat or Roll Call";
+        nudgeBtn.setAttribute("aria-label", "Prompt Household Chat or Roll Call");
         nudgeBtn.appendChild(createIcon("mdi:forum-plus-outline"));
         nudgeBtn.addEventListener("click", () => {
-          this._handlePromptBanter();
+          if (this._promptBanterInFlight) return;
+          this._openPromptBanterModal();
         });
         controlsWrap.appendChild(nudgeBtn);
 
@@ -8251,7 +8653,7 @@ if (typeof window !== "undefined") {
   if (!window.__forgeHaLoggedCards.has("home-chronicle")) {
     window.__forgeHaLoggedCards.add("home-chronicle");
     console.info(
-      `%c ${"HomeChronicle"} %c v1.0.4 `,
+      `%c ${"HomeChronicle"} %c v1.0.5 `,
       "background:#0ea5e9;color:#082f49;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
       "background:#1e293b;color:#f8fafc;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
     );

@@ -3149,13 +3149,52 @@ class HomeChronicleMockBackend {
         );
       }
       const topic = String(payload.topic || "").trim();
-      const threadId = this._appendThread(topic ? `Topic · ${topic}` : tpl.trigger, tpl.messages);
+      const messages = topic
+        ? [
+            {
+              sender_type: "chronicle",
+              sender_entity: null,
+              sender_name: this.state.house.name || "The House",
+              sender_role: this.state.house.narrator_label || "Observant Home",
+              avatar: "mdi:home-heart",
+              accent_color: "",
+              message: `Someone just asked the group chat: "${topic}" — alright everyone, plead your case before I check my breakers.`,
+              is_roast: false,
+            },
+            {
+              sender_type: "entity",
+              sender_entity: "climate.living_room",
+              sender_name: "Living Room Thermostat",
+              sender_role: "Thermal Martyr",
+              avatar: "mdi:thermostat",
+              accent_color: "#f59e0b",
+              message: `Regarding "${topic}": I'm holding steady at 71°F while Patio Door is wide open again. Don't pin this on HVAC.`,
+              is_roast: false,
+            },
+            {
+              sender_type: "entity",
+              sender_entity: "sensor.home_power",
+              sender_name: "Whole-Home Power",
+              sender_role: "Grid Accountant",
+              avatar: "mdi:transmission-tower",
+              accent_color: "#0ea5e9",
+              message: `I brought receipts for "${topic}" — we're pulling 3,840 W right now and Laundry Washer hasn't even hit spin yet.`,
+              is_roast: false,
+            },
+          ]
+        : tpl.messages;
+      const threadId = this._appendThread(topic ? `Prompt · ${topic}` : tpl.trigger, messages);
       extraMeta = {
-        posted_count: tpl.messages.length,
+        posted_count: messages.length,
         mode,
         thread_id: threadId,
       };
-      this.pushLog("Roll Call", `Posted ${tpl.messages.length} banter messages (${mode})`);
+      this.pushLog(
+        topic ? "Custom Prompt" : "Roll Call",
+        topic
+          ? `Posted ${messages.length} topic replies for "${topic}" (${mode})`
+          : `Posted ${messages.length} banter messages (${mode})`
+      );
     } else if (action === "dismiss_chat_message") {
       const mid = String(payload.message_id || payload.id || "");
       for (const msg of this.state.group_chat) {

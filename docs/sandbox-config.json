@@ -3,8 +3,8 @@
   "domain": "home_chronicle",
   "target_type": "integration",
   "card_title": "HomeChronicle",
-  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.4`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
-  "version": "1.0.4",
+  "card_description": "Self-contained **Home Assistant Custom Integration + Single-View Group Chat Lovelace Card** (`custom_components/home_chronicle/`, `v1.0.5`) that operates as a passive **Shadow Observer** alongside Home Assistant's state machine—turning real device activity across **10–20 major household appliances** (`25` max) into an ongoing, witty **Household Group Chat** moderated in first person by **your house itself**.",
+  "version": "1.0.5",
   "github_owner": "neural-tinker",
   "repo_name": "home-chronicle",
   "repo_url": "https://github.com/neural-tinker/home-chronicle",
@@ -98,13 +98,13 @@
   "services": {
     "prompt_banter": {
       "name": "Prompt Household Banter",
-      "description": "Trigger an immediate household group-chat exchange across active appliances and The House.",
+      "description": "Trigger an immediate household group-chat roll call or prompt exchange across active appliances and The House.",
       "fields": {
         "topic": {
-          "name": "Optional Topic",
-          "description": "Optional prompt or household situation for the appliances to argue about.",
+          "name": "Optional Prompt / Topic",
+          "description": "Optional prompt or household question (up to 160 characters) for The House and cast appliances to react to and argue about. Leave empty for a roll call.",
           "required": false,
-          "example": "Why is the kitchen so warm right now?",
+          "example": "Why is the kitchen so hot?",
           "selector": {
             "text": {}
           }

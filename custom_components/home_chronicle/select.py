@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .config_flow import merge_entry_config
@@ -92,7 +93,19 @@ class HomeChroniclePersonaSelect(SelectEntity):
         return cur if cur in allowed else PERSONA_OBSERVANT_HOME
 
     async def async_select_option(self, option: str) -> None:
-        """Persist live House Voice switch into ConfigEntry `options`."""
+        """Persist live House Voice switch into ConfigEntry `options` (Admins & automations only)."""
+        ctx = getattr(self, "_context", None)
+        user_id = getattr(ctx, "user_id", None) if ctx is not None else None
+        if user_id:
+            auth_mgr = getattr(self.hass, "auth", None)
+            caller = (
+                await auth_mgr.async_get_user(user_id)
+                if auth_mgr is not None and hasattr(auth_mgr, "async_get_user")
+                else None
+            )
+            if caller is None or not bool(getattr(caller, "is_admin", False)):
+                raise Unauthorized(context=ctx, user_id=user_id, permission="edit")
+
         if option not in self.options:
             return
         new_options = dict(self._entry.options)
